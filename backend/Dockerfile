@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 # Build context: backend/  (docker build backend  |  railway up backend --path-as-root)
 
-ARG PYTHON_IMAGE=python:3.12.15-slim-trixie
+ARG PYTHON_IMAGE=python:3.14.9-slim-trixie
 
 FROM ghcr.io/astral-sh/uv:0.13.5 AS uv
 

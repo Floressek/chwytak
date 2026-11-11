@@ -17,13 +17,13 @@ Rules for coding agents and contributors: [AGENTS.md](AGENTS.md).
 
 ## Tech stack
 
-Python 3.12, uv, FastAPI, SQLAlchemy 2 (asyncpg), Alembic, pydantic-settings, httpx,
+Python 3.14, uv, FastAPI, SQLAlchemy 2 (asyncpg), Alembic, pydantic-settings, httpx,
 PostgreSQL 18, Docker, GitHub Actions, SonarQube Cloud, Railway.
 
 ## Local setup
 
 Requirements: [uv](https://docs.astral.sh/uv/) **0.13.5 or newer** and Docker with Compose.
-uv downloads Python 3.12 if it is missing.
+uv downloads Python 3.14 if it is missing.
 
 1. `cp .env.example .env`. The default `DATABASE_URL` points at the Postgres from `docker-compose.yml`.
 2. `docker compose up -d db`. This starts PostgreSQL 18 on `localhost:5432`. If that port is taken,

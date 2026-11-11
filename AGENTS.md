@@ -63,7 +63,7 @@ say so.
 
 ## Code conventions
 
-- Python 3.12, line length 100. `mypy --strict` must stay clean for `app/`. No bare `# type: ignore`;
+- Python 3.14, line length 100. `mypy --strict` must stay clean for `app/`. No bare `# type: ignore`;
   if one is unavoidable, use a specific error code.
 - **All code and config comments are in English.** Markdown docs other than README and AGENTS
   may be in Polish.
