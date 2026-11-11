@@ -7,4 +7,33 @@ wheels/
 *.egg-info
 
 # Virtual environments
-.venv
+.venv/
+
+# Secrets and local config
+.env
+.env.*
+!.env.example
+
+# IDEs
+.idea/
+.vscode/
+
+# Claude Code local state
+.claude/worktrees/
+.claude/settings.local.json
+
+# Test, coverage and tool caches
+coverage.xml
+.coverage
+.coverage.*
+htmlcov/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Logs
+*.log
+
+# Mobile build output
+mobile/build/
+mobile/.dart_tool/

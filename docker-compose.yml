@@ -1,0 +1,22 @@
+services:
+  db:
+    image: postgres:18-alpine
+    # Local-only development credentials. Never reuse them outside this machine.
+    environment:
+      POSTGRES_USER: hangboard
+      POSTGRES_PASSWORD: hangboard
+      POSTGRES_DB: hangboard
+    ports:
+      - "5432:5432"
+    volumes:
+      # Postgres 18+ images declare VOLUME /var/lib/postgresql (PGDATA is
+      # version-specific, /var/lib/postgresql/18/docker), not .../data.
+      - pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U hangboard -d hangboard"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  pgdata:
