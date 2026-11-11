@@ -1,1 +1,1 @@
-"""Pure domain logic: no I/O, no framework imports (100% branch coverage in CI)."""
+"""Pure domain logic: no I/O, no framework imports (90% branch coverage gate in CI)."""

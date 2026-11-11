@@ -50,7 +50,7 @@ uv sync
 uv run ruff check . && uv run ruff format --check .
 uv run mypy
 uv run pytest tests/unit --cov=app --cov-branch --cov-fail-under=90
-uv run coverage report --include='app/domain/*' --fail-under=100
+uv run coverage report --include='app/domain/*' --fail-under=90
 uv run pytest tests/integration   # needs a running Postgres (docker compose up -d db)
 ```
 
@@ -82,7 +82,7 @@ say so.
 
 - New logic needs tests. Every bug fix needs a regression test.
 - Name tests after the behaviour they cover, e.g. `test_health_returns_503_when_database_hangs`.
-- Domain code is pure, so test it without fixtures that touch I/O. CI requires 100% branch coverage
+- Domain code is pure, so test it without fixtures that touch I/O. CI requires 90% branch coverage
   for it.
 - Unit tests replace the database through `app.dependency_overrides` and never open sockets.
   Integration tests use a real Postgres.

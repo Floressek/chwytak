@@ -17,7 +17,9 @@ concurrency:
 jobs:
   deploy:
     # Only a green CI run triggered by a push (not a PR whose head branch is "main"/"dev").
+    # Skipped until the repository variable DEPLOY_ENABLED is set to "true" (Railway ready).
     if: >-
+      vars.DEPLOY_ENABLED == 'true' &&
       github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.event == 'push'
     runs-on: ubuntu-latest

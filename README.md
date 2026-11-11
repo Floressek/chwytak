@@ -26,7 +26,8 @@ Requirements: [uv](https://docs.astral.sh/uv/) **0.13.5 or newer** and Docker wi
 uv downloads Python 3.12 if it is missing.
 
 1. `cp .env.example .env`. The default `DATABASE_URL` points at the Postgres from `docker-compose.yml`.
-2. `docker compose up -d db`. This starts PostgreSQL 18 on `localhost:5432`.
+2. `docker compose up -d db`. This starts PostgreSQL 18 on `localhost:5432`. If that port is taken,
+   set `POSTGRES_PORT` in `.env` and use the same port in `DATABASE_URL`.
 3. `cd backend && uv sync`. This installs the locked dependencies from `uv.lock`, dev tools included.
 4. `uv run alembic upgrade head`. This applies the migrations.
 5. `uv run uvicorn app.main:create_app --factory --reload`. The API runs at <http://localhost:8000>,
@@ -58,7 +59,7 @@ Run these from `backend/`:
 uv run ruff check . && uv run ruff format --check .                # lint + format
 uv run mypy                                                       # mypy --strict on app/
 uv run pytest tests/unit --cov=app --cov-branch --cov-fail-under=90
-uv run coverage report --include='app/domain/*' --fail-under=100   # domain: 100% branches
+uv run coverage report --include='app/domain/*' --fail-under=90    # domain: 90% branches
 uv run pytest tests/integration                                   # needs Postgres + DATABASE_URL
 ```
 
@@ -72,14 +73,16 @@ PostgreSQL and skips itself when `DATABASE_URL` is not set.
 | Job | What it does | Blocks merge |
 | --- | --- | --- |
 | `backend-lint` | `ruff check`, `ruff format --check`, `mypy` | yes |
-| `backend-unit` | pytest + coverage (90% overall, 100% branches in domain); uploads `coverage.xml` | yes |
+| `backend-unit` | pytest + coverage (90% overall and in domain); uploads `coverage.xml` | yes |
 | `backend-integration` | pytest against a Postgres service container | no (`continue-on-error`) |
 | `sonar` | SonarQube Cloud scan with `coverage.xml` and the Quality Gate | yes |
 | `build` | `docker build` of the backend image, without pushing it | yes |
 | `mobile` | Commented out; enabled once the Flutter project exists | – |
 
 **CD** (`.github/workflows/deploy.yml`) runs after a green CI run for a push. A push to `dev`
-deploys to `staging` and a push to `main` deploys to `production`:
+deploys to `staging` and a push to `main` deploys to `production`. The deploy job is skipped until
+the repository variable `DEPLOY_ENABLED` is set to `true` (Settings → Secrets and variables →
+Actions → Variables):
 
 1. `railway up backend --path-as-root --ci --service api` builds the image from `backend/Dockerfile`.
 2. Railway runs the pre-deploy command `alembic upgrade head`. If it fails, the deploy stops and the

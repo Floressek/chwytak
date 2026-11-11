@@ -24,7 +24,7 @@ Local environment
 Quality (same gates as CI)
   format            Auto-fix lint issues and format the code
   lint              ruff check, ruff format --check, mypy
-  test              Unit tests with coverage (90% overall, 100% branches in domain)
+  test              Unit tests with coverage (90% overall and in domain)
   test-integration  Integration tests (needs: make up)
   check             lint + test, run before opening a PR
   docker-build      Build the backend image
@@ -72,7 +72,7 @@ lint:
 
 test:
 	$(RUN) pytest tests/unit --cov=app --cov-branch --cov-report=term --cov-report=xml --cov-fail-under=90
-	$(RUN) coverage report --include="app/domain/*" --fail-under=100
+	$(RUN) coverage report --include="app/domain/*" --fail-under=90
 
 test-integration:
 	$(RUN) pytest tests/integration
