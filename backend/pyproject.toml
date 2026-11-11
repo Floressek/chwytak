@@ -43,11 +43,20 @@ select = [
     "SIM",      # flake8-simplify
     "S",        # flake8-bandit
     "ASYNC",    # flake8-async
+    "D",        # pydocstyle: every module/class/public function documents its logic
     "RUF",
 ]
+ignore = [
+    "D105",     # magic methods are self-describing
+    "D107",     # document constructors on the class instead
+]
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**" = ["S101"]
+# Test names state the covered behaviour; docstrings there are optional.
+"tests/**" = ["S101", "D"]
 
 # --- mypy ---------------------------------------------------------------
 [tool.mypy]

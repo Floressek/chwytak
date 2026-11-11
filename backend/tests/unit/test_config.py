@@ -33,6 +33,20 @@ def test_settings_are_read_from_environment(monkeypatch: pytest.MonkeyPatch) -> 
     assert settings.log_level == "DEBUG"
 
 
+@pytest.mark.parametrize("environment", ["local", "test", "staging", "production"])
+def test_every_deployment_environment_is_accepted(environment: str) -> None:
+    settings = Settings(
+        database_url="postgresql://u:p@h/db", environment=environment, _env_file=None
+    )
+
+    assert settings.environment == environment
+
+
+def test_unknown_environment_is_rejected() -> None:
+    with pytest.raises(ValidationError, match="environment"):
+        Settings(database_url="postgresql://u:p@h/db", environment="prod", _env_file=None)
+
+
 def test_missing_database_url_is_rejected(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("DATABASE_URL", raising=False)
 

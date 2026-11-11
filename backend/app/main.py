@@ -1,4 +1,4 @@
-"""Application factory. Run with: uvicorn app.main:create_app --factory"""
+"""Application factory: ``uvicorn app.main:create_app --factory``."""
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -12,11 +12,13 @@ from app.infra.db import create_engine, create_sessionmaker
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
+    """Build the app; ``settings`` is injectable for tests."""
     settings = settings or get_settings()
     configure_logging(settings.log_level)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        """Engine lives with the server's event loop and is disposed on shutdown."""
         engine = create_engine(settings.database_url)
         app.state.sessionmaker = create_sessionmaker(engine)
         try:
@@ -30,6 +32,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         docs_url="/docs",
         lifespan=lifespan,
     )
+    # /health stays outside /api/v1: Railway probes a fixed, unversioned path.
     app.include_router(health.router)
     app.include_router(v1.router)
     return app

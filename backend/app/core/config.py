@@ -1,4 +1,4 @@
-"""Application settings loaded exclusively from environment variables (and optional .env)."""
+"""Settings from environment variables (and optional .env); no config lives in code."""
 
 from functools import lru_cache
 from typing import Literal
@@ -11,14 +11,17 @@ _SYNC_PREFIXES = ("postgres://", "postgresql://")
 
 
 class Settings(BaseSettings):
+    """Typed environment; secrets are ``SecretStr`` so they stay out of logs."""
+
     # Repo-root .env first, backend/.env may override it; missing files are ignored.
+    # extra="ignore": Railway injects many variables of its own.
     model_config = SettingsConfigDict(
         env_file=("../.env", ".env"),
         env_file_encoding="utf-8",
         extra="ignore",
     )
 
-    environment: Literal["local", "test", "production"] = "local"
+    environment: Literal["local", "test", "staging", "production"] = "local"
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "INFO"
 
     database_url: str
@@ -42,4 +45,5 @@ class Settings(BaseSettings):
 
 @lru_cache
 def get_settings() -> Settings:
+    """Parsed once; a missing DATABASE_URL fails at startup, not on first request."""
     return Settings()

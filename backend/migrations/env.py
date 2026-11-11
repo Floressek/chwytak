@@ -1,4 +1,4 @@
-"""Alembic environment for the async engine. The URL always comes from DATABASE_URL."""
+"""Alembic env for the async engine; the URL comes from DATABASE_URL, never alembic.ini."""
 
 import asyncio
 from logging.config import fileConfig
@@ -21,7 +21,7 @@ target_metadata = Base.metadata
 
 
 def run_migrations_offline() -> None:
-    """Emit SQL to stdout without connecting (alembic upgrade head --sql)."""
+    """Emit SQL to stdout without connecting (Alembic upgrade head --sql)."""
     context.configure(
         url=get_settings().database_url,
         target_metadata=target_metadata,
@@ -33,12 +33,14 @@ def run_migrations_offline() -> None:
 
 
 def do_run_migrations(connection: Connection) -> None:
+    """Sync part called through ``run_sync``; Alembic's API is synchronous."""
     context.configure(connection=connection, target_metadata=target_metadata)
     with context.begin_transaction():
         context.run_migrations()
 
 
 async def run_async_migrations() -> None:
+    """NullPool: no pooled connections in this short-lived process."""
     connectable = create_async_engine(get_settings().database_url, poolclass=pool.NullPool)
     try:
         async with connectable.connect() as connection:
@@ -48,6 +50,7 @@ async def run_async_migrations() -> None:
 
 
 def run_migrations_online() -> None:
+    """Migrate a live database."""
     asyncio.run(run_async_migrations())
 
 

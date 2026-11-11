@@ -1,99 +1,131 @@
 # Hangboard Trainer
 
-Aplikacja do treningu na chwytotablicy (hangboard): wybór deski, podświetlone chwyty dla każdej ręki,
-timer wis/odpoczynek, nagrania ćwiczeń i wspólna sesja na żywo. Monorepo zawiera backend w Pythonie
-(FastAPI + PostgreSQL) i miejsce na aplikację Android we Flutterze.
+Training app for hangboard (fingerboard) workouts: pick a board, see the highlighted hold for each
+hand, follow the hang/rest timer, watch exercise videos and train together in a live shared session.
 
-Architektura i decyzje: [docs/architecture-decisions.md](docs/architecture-decisions.md).
+This monorepo holds the Python backend (FastAPI + PostgreSQL) and a placeholder for the Flutter
+Android app. Architecture and decisions: [docs/architecture-decisions.md](docs/architecture-decisions.md).
+Rules for coding agents and contributors: [AGENTS.md](AGENTS.md).
 
-| Katalog | Zawartość |
+| Path | Contents |
 | --- | --- |
-| `backend/` | API FastAPI, SQLAlchemy 2 (async), migracje Alembic, testy |
-| `mobile/` | Miejsce na projekt Flutter |
-| `docs/` | Dokumentacja, `docs/diagrams/` na źródła `.dot` i `.mmd` |
-| `scripts/` | Skrypty pomocnicze |
-| `.github/workflows/` | `ci.yml` (lint, testy, Sonar, build), `deploy.yml` (Railway) |
+| `backend/` | FastAPI API, async SQLAlchemy 2, Alembic migrations, tests, Dockerfile |
+| `mobile/` | Placeholder for the Flutter project |
+| `docs/` | Documentation; `docs/diagrams/` holds `.dot` and `.mmd` sources |
+| `scripts/` | Helper scripts |
+| `.github/workflows/` | `ci.yml` (lint, tests, Sonar, build), `deploy.yml` (Railway) |
 
-## Uruchomienie lokalne
+## Tech stack
 
-Wymagania: [uv](https://docs.astral.sh/uv/) w wersji **0.13.5 lub nowszej** (`uv self update`
-albo `pip install -U uv`), Docker z Compose. uv sam pobierze Pythona 3.12, jeśli go brakuje.
+Python 3.12, uv, FastAPI, SQLAlchemy 2 (asyncpg), Alembic, pydantic-settings, httpx,
+PostgreSQL 18, Docker, GitHub Actions, SonarQube Cloud, Railway.
 
-1. `cp .env.example .env`: domyślny `DATABASE_URL` wskazuje na Postgresa z `docker-compose.yml`.
-2. `docker compose up -d db`: uruchamia PostgreSQL 18 na `localhost:5432`.
-3. `cd backend && uv sync`: instaluje zależności z `uv.lock` (razem z grupą `dev`).
-4. `uv run alembic upgrade head`: stosuje migracje.
-5. `uv run uvicorn app.main:create_app --factory --reload`: API na <http://localhost:8000>,
-   Swagger na <http://localhost:8000/docs>, healthcheck na <http://localhost:8000/health>.
+## Local setup
 
-Hooki pre-commit (ruff, mypy i podstawowe sprawdzenia plików) instaluje się raz, z katalogu głównego repo:
-`uv run --directory backend pre-commit install`.
+Requirements: [uv](https://docs.astral.sh/uv/) **0.13.5 or newer** and Docker with Compose.
+uv downloads Python 3.12 if it is missing.
 
-## Testy i jakość
+1. `cp .env.example .env`. The default `DATABASE_URL` points at the Postgres from `docker-compose.yml`.
+2. `docker compose up -d db`. This starts PostgreSQL 18 on `localhost:5432`.
+3. `cd backend && uv sync`. This installs the locked dependencies from `uv.lock`, dev tools included.
+4. `uv run alembic upgrade head`. This applies the migrations.
+5. `uv run uvicorn app.main:create_app --factory --reload`. The API runs at <http://localhost:8000>,
+   Swagger at <http://localhost:8000/docs> and the healthcheck at <http://localhost:8000/health>.
 
-Polecenia uruchamia się w katalogu `backend/`:
+Install the pre-commit hooks once, from the repository root:
+`uv run --directory backend pre-commit install`. They run ruff, mypy and basic file checks.
+
+### Make shortcuts
+
+A root `Makefile` wraps the steps above. Run `make` to list all targets. The most common ones:
 
 ```bash
-uv run ruff check . && uv run ruff format --check .   # lint + format
-uv run mypy                                          # mypy --strict dla app/
-uv run pytest tests/unit --cov=app --cov-branch --cov-fail-under=90
-uv run coverage report --include='app/domain/*' --fail-under=100   # domena: 100% gałęzi
-uv run pytest tests/integration                     # wymaga Postgresa (krok 2) i DATABASE_URL
+make install   # step 3
+make dev       # steps 2, 4 and 5: start Postgres, migrate, run the API with reload
+make lint      # ruff + mypy
+make test      # unit tests with the CI coverage gates
+make check     # lint + test, run before opening a PR
 ```
 
-Testy jednostkowe nie używają bazy ani sieci. Test integracyjny sprawdza `/health` na prawdziwym
-Postgresie i pomija się sam, gdy `DATABASE_URL` nie jest ustawiony.
+Targets that start containers or run migrations need Docker and a `.env` file. On Windows, GNU Make
+is available from Chocolatey or Scoop (`choco install make`).
+
+## Tests and quality checks
+
+Run these from `backend/`:
+
+```bash
+uv run ruff check . && uv run ruff format --check .                # lint + format
+uv run mypy                                                       # mypy --strict on app/
+uv run pytest tests/unit --cov=app --cov-branch --cov-fail-under=90
+uv run coverage report --include='app/domain/*' --fail-under=100   # domain: 100% branches
+uv run pytest tests/integration                                   # needs Postgres + DATABASE_URL
+```
+
+Unit tests use no database and no network. The integration test checks `/health` against a real
+PostgreSQL and skips itself when `DATABASE_URL` is not set.
 
 ## Pipeline
 
-**CI** (`.github/workflows/ci.yml`) uruchamia się na każdy pull request i push do `main`:
+**CI** (`.github/workflows/ci.yml`) runs on every pull request and on every push to `dev` or `main`:
 
-| Job | Co robi | Blokuje merge |
+| Job | What it does | Blocks merge |
 | --- | --- | --- |
-| `backend-lint` | `ruff check`, `ruff format --check`, `mypy` | tak |
-| `backend-unit` | pytest + coverage (próg 90%, domena 100% gałęzi), artefakt `coverage.xml` | tak |
-| `backend-integration` | pytest na Postgresie jako service container | nie (`continue-on-error`) |
-| `sonar` | skan SonarQube Cloud z `coverage.xml`, Quality Gate | tak |
-| `build` | `docker build` obrazu backendu bez pusha | tak |
-| `mobile` | zakomentowany, włączamy po dodaniu projektu Flutter | – |
+| `backend-lint` | `ruff check`, `ruff format --check`, `mypy` | yes |
+| `backend-unit` | pytest + coverage (90% overall, 100% branches in domain); uploads `coverage.xml` | yes |
+| `backend-integration` | pytest against a Postgres service container | no (`continue-on-error`) |
+| `sonar` | SonarQube Cloud scan with `coverage.xml` and the Quality Gate | yes |
+| `build` | `docker build` of the backend image, without pushing it | yes |
+| `mobile` | Commented out; enabled once the Flutter project exists | – |
 
-**CD** (`.github/workflows/deploy.yml`) startuje po zielonym CI dla pusha do `main`:
+**CD** (`.github/workflows/deploy.yml`) runs after a green CI run for a push. A push to `dev`
+deploys to `staging` and a push to `main` deploys to `production`:
 
-1. `railway up backend --path-as-root --ci --service api` buduje obraz z `backend/Dockerfile`.
-2. Railway uruchamia pre-deploy command `alembic upgrade head`. Błąd zatrzymuje deploy, a stara wersja zostaje.
-3. Railway przełącza ruch po odpowiedzi 200 z `/health`. Endpoint zwraca 200 dopiero po udanym `SELECT 1`, w innym razie 503.
-4. Smoke test z Actions: `GET $APP_URL/health` musi zwrócić 200.
+1. `railway up backend --path-as-root --ci --service api` builds the image from `backend/Dockerfile`.
+2. Railway runs the pre-deploy command `alembic upgrade head`. If it fails, the deploy stops and the
+   previous version keeps serving.
+3. Railway switches traffic once `/health` returns 200. That happens only after a successful
+   `SELECT 1`; otherwise the endpoint returns 503.
+4. A smoke test in Actions requires `GET $APP_URL/health` to return 200.
 
-## Sekrety i konfiguracja
+## Configuration and secrets
 
-Cała konfiguracja pochodzi ze zmiennych środowiskowych. Lista jest w [`.env.example`](.env.example).
-W repo nie ma żadnych sekretów.
+All configuration comes from environment variables. The full list is in [`.env.example`](.env.example).
+The repository contains no secrets.
 
-**GitHub** (Settings → Secrets and variables → Actions):
+**GitHub environments** (Settings → Environments): `staging` for `dev` and `production` for `main`.
+Each one has its own values:
 
-| Sekret | Do czego |
+| Environment secret | Purpose |
 | --- | --- |
-| `RAILWAY_TOKEN` | Project token Railway dla środowiska produkcyjnego (`railway up`) |
-| `APP_URL` | Publiczny adres usługi, np. `https://api-production.up.railway.app` (smoke test) |
-| `SONAR_TOKEN` | Token analizy SonarQube Cloud |
+| `RAILWAY_TOKEN` | Project token of the matching Railway environment (`railway up`) |
+| `APP_URL` | Public URL of the service, e.g. `https://api-staging.up.railway.app` (smoke test) |
 
-**Railway** (zmienne usługi `api`):
+**Repository secret** (Settings → Secrets and variables → Actions):
 
-| Zmienna | Wartość |
+| Secret | Purpose |
 | --- | --- |
-| `DATABASE_URL` | Referencja do bazy: `${{Postgres.DATABASE_URL}}` (schemat `postgresql://` jest zamieniany na asyncpg w kodzie) |
-| `JWT_SECRET`, `GOOGLE_CLIENT_ID` | Logowanie (jeszcze nieużywane) |
-| `CF_ACCOUNT_ID`, `CF_STREAM_TOKEN`, `CF_WEBHOOK_SECRET` | Cloudflare Stream (jeszcze nieużywane) |
-| `LOG_LEVEL`, `ENVIRONMENT` | Opcjonalne, domyślnie `INFO` / `local` |
+| `SONAR_TOKEN` | SonarQube Cloud analysis token |
 
-`PORT` wstrzykuje Railway, a kontener nasłuchuje na nim.
+**Railway variables** (service `api`, per environment):
 
-**Ustawienia usługi `api` w Railway:** builder Dockerfile, ścieżka `Dockerfile` (archiwum ma
-`backend/` jako root), healthcheck path `/health`, pre-deploy command `alembic upgrade head`,
-autodeploy z GitHub wyłączony. Railway wycofał config as code (`railway.toml`) dla nowych usług,
-więc te ustawienia nie są na razie zapisane w repo.
+| Variable | Value |
+| --- | --- |
+| `DATABASE_URL` | `${{Postgres.DATABASE_URL}}`. `postgresql://` is rewritten to asyncpg in code. |
+| `ENVIRONMENT` | `staging` or `production` |
+| `JWT_SECRET`, `GOOGLE_CLIENT_ID` | Authentication (not used yet) |
+| `CF_ACCOUNT_ID`, `CF_STREAM_TOKEN`, `CF_WEBHOOK_SECRET` | Cloudflare Stream (not used yet) |
+| `LOG_LEVEL` | Optional, defaults to `INFO` |
 
-## Diagramy
+Railway injects `PORT` and the container listens on it.
 
-Źródła trzymamy w `docs/diagrams/`. GitHub renderuje Mermaid (`.mmd`) sam, ale nie renderuje Graphviza,
-dlatego pliki `.dot` zamienia na SVG skrypt `scripts/render-diagrams.sh` (wymaga `dot` z Graphviza).
+**Railway service settings** (configured in the dashboard): Dockerfile builder, Dockerfile path
+`Dockerfile` (the upload uses `backend/` as its root), healthcheck path `/health`, pre-deploy
+command `alembic upgrade head`, and GitHub autodeploy off. Railway deprecated config as code
+(`railway.toml`) for new services, so these settings are not stored in the repository yet.
+
+## Diagrams
+
+Diagram sources live in `docs/diagrams/`. GitHub renders Mermaid (`.mmd`) natively but not
+Graphviz, so `scripts/render-diagrams.sh` converts every `.dot` file to SVG. The script needs `dot`
+from Graphviz.

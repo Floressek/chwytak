@@ -1,4 +1,4 @@
-"""Aggregates versioned routers. Feature routers get included here."""
+"""Aggregate router for ``/api/v1``; feature routers get included here."""
 
 from fastapi import APIRouter
 

@@ -20,12 +20,16 @@ NAMING_CONVENTION = {
 
 
 class Base(DeclarativeBase):
+    """Base for all ORM models."""
+
     metadata = MetaData(naming_convention=NAMING_CONVENTION)
 
 
 def create_engine(database_url: str) -> AsyncEngine:
+    """Lazy engine; pre-ping replaces connections dropped by the DB or network."""
     return create_async_engine(database_url, pool_pre_ping=True)
 
 
 def create_sessionmaker(engine: AsyncEngine) -> async_sessionmaker[AsyncSession]:
+    """No expire on commit: in async code an expired attribute would trigger implicit I/O."""
     return async_sessionmaker(engine, expire_on_commit=False)
