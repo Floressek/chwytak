@@ -13,6 +13,10 @@ class Conflict(Exception):
     """A concurrent write or an invalid state prevents this operation."""
 
 
+class ResourceInUse(Conflict):
+    """Other records still reference the resource, so it cannot be deleted."""
+
+
 class InvalidDefinition(Exception):
     """A well-formed request is inconsistent with stored data or the server clock."""
 

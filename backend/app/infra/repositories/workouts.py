@@ -11,12 +11,14 @@ from sqlalchemy import (
     ForeignKeyConstraint,
     Index,
     String,
+    delete,
     func,
     or_,
     select,
     update,
 )
 from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Mapped, mapped_column
 from sqlalchemy.sql.elements import ColumnElement
 
@@ -24,6 +26,7 @@ from app.domain.media import MediaAsset
 from app.domain.training import Execution, Workout, WorkoutDefinition
 from app.infra.db import Base
 from app.infra.repositories.media import MediaRow, SqlMediaRepository
+from app.services.errors import ResourceInUse
 
 
 class WorkoutRow(Base):
@@ -77,6 +80,10 @@ class VersionRow(Base):
     hangboard_version: Mapped[int]
     sets: Mapped[list[dict[str, Any]]] = mapped_column(JSONB)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    # Versions of one workout may share a video; other workouts never reference it.
+    video_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("media_assets.id", deferrable=True, initially="DEFERRED")
+    )
 
     def to_workout(self, identity: WorkoutRow) -> Workout:
         """Combine this version with its identity; the JSONB sets are revalidated."""
@@ -86,6 +93,7 @@ class VersionRow(Base):
             active_version=identity.active_version,
             owner_id=identity.owner_id,
             created_at=self.created_at,
+            video_id=self.video_id,
             definition=WorkoutDefinition.model_validate(
                 {
                     "name": self.name,
@@ -207,6 +215,7 @@ class SqlWorkoutRepository(SqlMediaRepository):
                 hangboard_version=definition.hangboard_version,
                 sets=[item.model_dump(mode="json") for item in definition.sets],
                 created_at=workout.created_at,
+                video_id=workout.video_id,
             )
         )
 
@@ -218,6 +227,56 @@ class SqlWorkoutRepository(SqlMediaRepository):
             .values(active_version=version)
             .execution_options(synchronize_session=False)
         )
+
+    async def delete_workout(
+        self, workout_id: UUID, history_owner: UUID | None = None
+    ) -> list[str]:
+        """Delete the owner's executions, versions, the identity, then the media rows.
+
+        Only history_owner's executions are deleted; any other execution fails the version DELETE
+        at once, because that foreign key is not deferrable, unlike the identity/version cycle.
+        """
+        ids: set[UUID] = set()
+        if history_owner is not None:
+            recordings = await self._session.scalars(
+                delete(ExecutionRow)
+                .where(ExecutionRow.workout_id == workout_id, ExecutionRow.user_id == history_owner)
+                .returning(ExecutionRow.recording_id)
+                .execution_options(synchronize_session=False)
+            )
+            ids.update(item for item in recordings if item is not None)
+        try:
+            videos = await self._session.scalars(
+                delete(VersionRow)
+                .where(VersionRow.workout_id == workout_id)
+                .returning(VersionRow.video_id)
+                .execution_options(synchronize_session=False)
+            )
+            ids.update(item for item in videos if item is not None)
+        except IntegrityError:
+            # A DELETE can only violate a foreign key: an execution references a version.
+            raise ResourceInUse from None
+        await self._session.execute(
+            delete(WorkoutRow)
+            .where(WorkoutRow.id == workout_id)
+            .execution_options(synchronize_session=False)
+        )
+        if not ids:
+            return []
+        keys = await self._session.scalars(
+            delete(MediaRow)
+            .where(MediaRow.id.in_(ids))
+            .returning(MediaRow.object_key)
+            .execution_options(synchronize_session=False)
+        )
+        return list(keys)
+
+    async def video(self, workout: Workout) -> MediaAsset:
+        """Metadata of the version's video; the service checks one is attached."""
+        row = (
+            await self._session.scalars(select(MediaRow).where(MediaRow.id == workout.video_id))
+        ).one()
+        return row.to_asset()
 
     async def list_executions(self, owner_id: UUID, limit: int, offset: int) -> list[Execution]:
         """One user's executions, most recently performed first."""

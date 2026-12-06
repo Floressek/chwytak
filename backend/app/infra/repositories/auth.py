@@ -52,7 +52,7 @@ class SqlAuthRepository:
         return User(row.id, row.google_subject, Role(row.role))
 
     async def user_for_subject(self, subject: str) -> User | None:
-        """Resolve role on every panel request, including after demotion."""
+        """Find an existing identity by its stable provider subject."""
         row = await self._session.scalar(select(UserRow).where(UserRow.google_subject == subject))
         return None if row is None else User(row.id, row.google_subject, Role(row.role))
 

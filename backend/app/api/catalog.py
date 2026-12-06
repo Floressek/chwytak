@@ -3,11 +3,18 @@
 from datetime import datetime
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Form, Query, Response, UploadFile
-from fastapi.exceptions import RequestValidationError
-from pydantic import BaseModel, ValidationError
+from fastapi import APIRouter, Depends, Query, Response, UploadFile
+from pydantic import BaseModel
 
-from app.api.deps import Limit, Offset, get_catalog_service, require_admin, require_mobile
+from app.api.deps import (
+    DefinitionForm,
+    Limit,
+    Offset,
+    get_catalog_service,
+    parse_form,
+    require_admin,
+    require_mobile,
+)
 from app.domain.training import BoardDefinition, Hold, Slug
 from app.services.catalog import CatalogService, PublishedBoard
 
@@ -72,12 +79,15 @@ async def publish(
     image: UploadFile,
     service: Service,
     response: Response,
-    definition: Annotated[str, Form(max_length=100_000)],
+    definition: DefinitionForm,
 ) -> BoardResponse:
     """Publish a JPEG/PNG and its JSON definition together as the board's next version."""
-    try:
-        parsed = BoardDefinition.model_validate_json(definition)
-    except ValidationError as exc:
-        raise RequestValidationError(exc.errors()) from None
+    parsed = parse_form(BoardDefinition, definition)
     response.headers["Cache-Control"] = "no-store"
     return _response(await service.publish(board_id, parsed, image.file))
+
+
+@admin_router.delete("/{board_id}", status_code=204)
+async def delete_board(board_id: Slug, service: Service) -> None:
+    """Delete every version, its holds and images; 409 while any workout uses the board."""
+    await service.delete(board_id)

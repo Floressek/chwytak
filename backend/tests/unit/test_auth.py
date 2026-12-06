@@ -25,6 +25,7 @@ from app.services.errors import AuthUnavailable
 MOBILE = "android-server-client"
 ADMIN = "admin-web-client"
 SUBJECT = "google-subject"
+ADMIN_EMAIL = "admin@gmail.com"
 BASE = "/api/v1"
 
 
@@ -42,6 +43,7 @@ def auth_setup(monkeypatch, key):
         jwt_secret=SecretStr("example-test-signing-key-" * 2),
         google_client_id=MOBILE,
         google_admin_client_id=ADMIN,
+        admin_email=(ADMIN_EMAIL,),
         access_token_ttl_seconds=10,
         _env_file=None,
     )
@@ -68,6 +70,8 @@ def auth_setup(monkeypatch, key):
         return jwt.encode(
             {
                 "sub": SUBJECT,
+                "email": ADMIN_EMAIL,
+                "email_verified": True,
                 "iss": "https://accounts.google.com",
                 "aud": MOBILE,
                 "iat": now - timedelta(minutes=1),
@@ -160,16 +164,17 @@ def test_failed_sign_in_commit_does_not_log_a_created_session(auth_setup, caplog
     assert "Mobile session created" not in caplog.text
 
 
-def test_admin_requires_panel_audience_and_current_persisted_role(auth_setup):
+def test_admin_requires_panel_audience_and_configured_verified_email(auth_setup):
     a = auth_setup
     path = f"{BASE}/admin/me"
     with_panel = {"Authorization": "Bearer " + a.google(aud=ADMIN)}
     assert a.client.get(path).status_code == 401
     assert a.client.get(path, headers={"Authorization": "Bearer " + "a" * 8193}).status_code == 401
-    assert a.client.get(path, headers=with_panel).status_code == 403
     a.session.scalar.return_value = a.row
-    assert a.client.get(path, headers=with_panel).status_code == 403
+    outside = {"Authorization": "Bearer " + a.google(aud=ADMIN, email="other@gmail.com")}
     a.row.role = Role.ADMIN.value
+    assert a.client.get(path, headers=outside).status_code == 403
+    a.row.role = Role.USER.value
     assert a.client.get(path, headers=with_panel).json() == {"id": str(a.row.id), "role": "admin"}
     assert a.client.get(path, headers={"Authorization": "Bearer " + a.google()}).status_code == 401
     assert a.client.get("/mobile-test", headers=with_panel).status_code == 401
@@ -193,8 +198,8 @@ def test_admin_router_protects_routes_without_endpoint_dependencies(auth_setup, 
     assert a.client.get(path).status_code == 401
     panel_headers = {"Authorization": "Bearer " + a.google(aud=ADMIN)}
     a.session.scalar.return_value = a.row
-    assert a.client.get(path, headers=panel_headers).status_code == 403
-    a.row.role = Role.ADMIN.value
+    outside = {"Authorization": "Bearer " + a.google(aud=ADMIN, email="other@gmail.com")}
+    assert a.client.get(path, headers=outside).status_code == 403
     assert a.client.get(path, headers=panel_headers).json() == {"ok": True}
     mobile_headers = {"Authorization": "Bearer " + a.google()}
     assert a.client.get(path, headers=mobile_headers).status_code == 401
@@ -251,3 +256,82 @@ def test_google_client_ids_must_differ():
             google_admin_client_id=ADMIN,
             _env_file=None,
         )
+
+
+def test_first_allowed_panel_login_registers_identity_once_without_mobile_login(auth_setup):
+    a = auth_setup
+    headers = {"Authorization": "Bearer " + a.google(aud=ADMIN)}
+    result = a.client.get(f"{BASE}/admin/me", headers=headers)
+    assert result.json() == {"id": str(a.row.id), "role": "admin"}
+    a.session.commit.assert_awaited_once()
+    assert a.row.role == "user"
+    a.session.scalar.return_value = a.row
+    a.session.commit.reset_mock()
+    assert a.client.get(f"{BASE}/admin/me", headers=headers).status_code == 200
+    a.session.commit.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    "claims",
+    [
+        {"email": None},
+        {"email": ""},
+        {"email_verified": False},
+        {"email": "other@gmail.com"},
+        {"email": "admin@gmail.com.attacker.test"},
+        {"email": "admin+alias@gmail.com"},
+        {"email": "admin@external.test"},
+    ],
+)
+def test_unlisted_or_unverified_email_never_registers_even_with_an_admin_db_role(
+    auth_setup, claims
+):
+    a = auth_setup
+    a.row.role = Role.ADMIN.value
+    a.session.scalar.return_value = a.row
+    # Include a third-party address to verify email_verified alone cannot grant access.
+    a.app.state.settings.admin_email = (ADMIN_EMAIL, "admin@external.test")
+    headers = {"Authorization": "Bearer " + a.google(aud=ADMIN, **claims)}
+    assert a.client.get(f"{BASE}/admin/me", headers=headers).status_code == 403
+    a.session.execute.assert_not_awaited()
+    a.session.scalar.assert_not_awaited()
+    a.session.commit.assert_not_awaited()
+
+
+@pytest.mark.parametrize("claims", [{"email_verified": "true"}, {"iss": "wrong"}, {"exp": 1}])
+def test_invalid_panel_claims_never_reach_the_database(auth_setup, claims):
+    a = auth_setup
+    headers = {"Authorization": "Bearer " + a.google(aud=ADMIN, **claims)}
+    assert a.client.get(f"{BASE}/admin/me", headers=headers).status_code == 401
+    a.session.scalar.assert_not_awaited()
+    a.session.commit.assert_not_awaited()
+
+
+def test_both_configured_accounts_work_and_removal_revokes_access_on_next_request(auth_setup):
+    a = auth_setup
+    a.session.scalar.return_value = a.row
+    a.app.state.settings.admin_email = (ADMIN_EMAIL, "second@workspace.test")
+    first = {"Authorization": "Bearer " + a.google(aud=ADMIN, email="ADMIN@GMAIL.COM")}
+    second = {
+        "Authorization": "Bearer "
+        + a.google(aud=ADMIN, email="second@workspace.test", hd="workspace.test", sub="second")
+    }
+    path = f"{BASE}/admin/me"
+    assert a.client.get(path, headers=first).status_code == 200
+    assert a.client.get(path, headers=second).status_code == 200
+    a.app.state.settings.admin_email = ("second@workspace.test",)
+    assert a.client.get(path, headers=first).status_code == 403
+    assert a.client.get(path, headers=second).status_code == 200
+    a.row.role = Role.ADMIN.value
+    a.app.state.settings.admin_email = ()
+    assert a.client.get(path, headers=second).status_code == 403
+    a.session.commit.assert_not_awaited()
+
+
+def test_unknown_panel_user_is_not_authorized_if_registration_commit_fails(auth_setup, caplog):
+    a = auth_setup
+    a.session.commit.side_effect = RuntimeError("database diagnostics")
+    headers = {"Authorization": "Bearer " + a.google(aud=ADMIN)}
+    with pytest.raises(RuntimeError, match="database diagnostics"):
+        a.client.get(f"{BASE}/admin/me", headers=headers)
+    assert "Panel identity registered" not in caplog.text

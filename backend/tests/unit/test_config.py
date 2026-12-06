@@ -63,3 +63,47 @@ def test_get_settings_is_cached(monkeypatch: pytest.MonkeyPatch) -> None:
         assert get_settings() is get_settings()
     finally:
         get_settings.cache_clear()
+
+
+@pytest.mark.parametrize(
+    ("given", "expected"),
+    [
+        (" Admin@Gmail.com ", ("admin@gmail.com",)),
+        ("admin@gmail.com, SECOND@gmail.com", ("admin@gmail.com", "second@gmail.com")),
+        (("Admin@gmail.com",), ("admin@gmail.com",)),
+    ],
+)
+def test_admin_email_accepts_at_most_two_comma_separated_addresses(given, expected):
+    assert (
+        Settings(
+            database_url="postgresql://u:p@h/db", admin_email=given, _env_file=None
+        ).admin_email
+        == expected
+    )
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "one@gmail.com,two@gmail.com,three@gmail.com",
+        "invalid",
+        "a@gmail.com,",
+        "a@gmail.com,A@gmail.com",
+        "a @gmail.com",
+    ],
+)
+def test_invalid_admin_email_configuration_fails_at_startup(value):
+    with pytest.raises(ValidationError):
+        Settings(database_url="postgresql://u:p@h/db", admin_email=value, _env_file=None)
+
+
+def test_admin_email_is_empty_by_default_and_parsed_from_environment(monkeypatch):
+    monkeypatch.delenv("ADMIN_EMAIL", raising=False)
+    assert Settings(database_url="postgresql://u:p@h/db", _env_file=None).admin_email == ()
+    monkeypatch.setenv("ADMIN_EMAIL", " Admin@gmail.com,second@gmail.com ")
+    assert Settings(database_url="postgresql://u:p@h/db", _env_file=None).admin_email == (
+        "admin@gmail.com",
+        "second@gmail.com",
+    )
+    monkeypatch.setenv("ADMIN_EMAIL", "")
+    assert Settings(database_url="postgresql://u:p@h/db", _env_file=None).admin_email == ()

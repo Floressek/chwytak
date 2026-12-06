@@ -9,7 +9,7 @@ from secrets import token_urlsafe
 from typing import Protocol
 from uuid import UUID
 
-from app.domain.auth import RefreshSession, Role, User
+from app.domain.auth import GoogleIdentity, RefreshSession, Role, User
 from app.services.errors import AdminRequired, AuthUnavailable, InvalidCredentials
 
 logger = logging.getLogger(__name__)
@@ -18,8 +18,8 @@ logger = logging.getLogger(__name__)
 class GoogleVerifier(Protocol):
     """Validate a Google ID token against a specific client ID."""
 
-    async def subject(self, token: str, audience: str) -> str:
-        """Return only the verified provider subject."""
+    async def verify(self, token: str, audience: str) -> GoogleIdentity:
+        """Return the verified subject and only an email whose ownership Google confirms."""
 
 
 class AccessTokens(Protocol):
@@ -39,7 +39,7 @@ class AuthRepository(Protocol):
         """Find or register an ordinary user without changing an existing role."""
 
     async def user_for_subject(self, subject: str) -> User | None:
-        """Look up a role without registering an unknown account."""
+        """Find an existing identity without registering an unknown account."""
 
     def add_refresh(self, refresh: RefreshSession) -> None:
         """Stage a digest and absolute expiry without committing."""
@@ -84,12 +84,13 @@ class AuthService:
     access_ttl: int
     refresh_ttl: int
     clock: Callable[[], datetime]
+    admin_emails: tuple[str, ...] = ()
 
     async def sign_in(self, token: str) -> MobileTokens:
         """Commit the user and refresh digest before returning any credentials."""
-        subject = await self._google_subject(token, self.mobile_audience)
+        identity = await self._google_identity(token, self.mobile_audience)
         now = self.clock()
-        user = await self.repository.ensure_user(subject)
+        user = await self.repository.ensure_user(identity.subject)
         result = self._tokens(user.id, now)
         self.repository.add_refresh(
             RefreshSession(
@@ -120,20 +121,24 @@ class AuthService:
         logger.info("Mobile logout completed")
 
     async def administrator(self, token: str) -> User:
-        """Verify a panel Google credential and read the current role from storage."""
-        subject = await self._google_subject(token, self.admin_audience)
-        user = await self.repository.user_for_subject(subject)
-        if user is None or user.role is not Role.ADMIN:
+        """Authorize only configured verified emails; persisted roles never grant panel access."""
+        identity = await self._google_identity(token, self.admin_audience)
+        if identity.email is None or identity.email.casefold() not in self.admin_emails:
             logger.info("Admin access denied")
             raise AdminRequired
+        user = await self.repository.user_for_subject(identity.subject)
+        if user is None:
+            user = await self.repository.ensure_user(identity.subject)
+            await self.repository.commit()
+            logger.info("Panel identity registered user_id=%s", user.id)
         logger.debug("Admin access granted user_id=%s", user.id)
-        return user
+        return User(user.id, user.google_subject, Role.ADMIN)
 
     def _tokens(self, user_id: UUID, now: datetime, refresh: str | None = None) -> MobileTokens:
         access = self.access.issue(user_id, now + timedelta(seconds=self.access_ttl))
         return MobileTokens(access, refresh or token_urlsafe(32), self.access_ttl)
 
-    async def _google_subject(self, token: str, audience: str | None) -> str:
+    async def _google_identity(self, token: str, audience: str | None) -> GoogleIdentity:
         """Verify a Google ID token for one client ID, logging rejections without the token.
 
         A missing client ID is a configuration error and raises AuthUnavailable.
@@ -142,7 +147,7 @@ class AuthService:
             logger.error("Google authentication is not configured")
             raise AuthUnavailable
         try:
-            return await self.google.subject(token, audience)
+            return await self.google.verify(token, audience)
         except InvalidCredentials:
             logger.info("Google ID token rejected")
             raise

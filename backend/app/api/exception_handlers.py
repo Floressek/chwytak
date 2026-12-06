@@ -12,6 +12,7 @@ from app.services.errors import (
     InvalidDefinition,
     MediaWriteRejected,
     NotFound,
+    ResourceInUse,
     StorageUnavailable,
     UnsupportedMedia,
     UploadTooLarge,
@@ -60,6 +61,10 @@ def install_error_handlers(app: FastAPI) -> None:
         return JSONResponse(
             {"detail": "Write conflicts with the current resource state"}, status_code=409
         )
+
+    @app.exception_handler(ResourceInUse)
+    async def resource_in_use(_: Request, __: ResourceInUse) -> JSONResponse:
+        return JSONResponse({"detail": "Resource is still in use"}, status_code=409)
 
     @app.exception_handler(InvalidDefinition)
     async def invalid_definition(_: Request, exc: InvalidDefinition) -> JSONResponse:

@@ -174,6 +174,7 @@ class Workout(Definition):
     owner_id: UUID | None
     definition: WorkoutDefinition
     created_at: datetime
+    video_id: UUID | None = None
 
     def readable_in(self, scope: Scope) -> bool:
         """Shared workouts are readable in every scope, private ones only by the owner."""

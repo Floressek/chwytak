@@ -33,6 +33,16 @@ class CatalogRepository(Protocol):
     async def images(self, ids: Sequence[UUID]) -> dict[UUID, MediaAsset]:
         """Media metadata for many IDs in one query."""
 
+    async def delete_board(self, board_id: str) -> list[str]:
+        """Delete every version, its holds and image rows in the current transaction.
+
+        Returns the image object keys, empty for an unknown board. Raises ResourceInUse when
+        any workout version references the board.
+        """
+
+    async def commit(self) -> None:
+        """Commit the current transaction; raise MediaWriteRejected if the database rejects it."""
+
     async def rollback(self) -> None:
         """End the current transaction, releasing its connection."""
 
@@ -89,6 +99,19 @@ class CatalogService:
         board = published[0]
         logger.info("Board published board_id=%s version=%s", board_id, board.version)
         return PublishedBoard(board, await self.media.read_link(asset))
+
+    async def delete(self, board_id: str) -> None:
+        """Delete every version with one commit, then remove the images from storage.
+
+        Raises NotFound for an unknown board and ResourceInUse while any workout uses it.
+        """
+        await self.repository.lock_board(board_id)
+        keys = await self.repository.delete_board(board_id)
+        if not keys:
+            raise NotFound
+        await self.repository.commit()
+        logger.info("Board deleted board_id=%s versions=%s", board_id, len(keys))
+        await self.media.remove(keys)
 
     async def _published(self, boards: list[Board]) -> list[PublishedBoard]:
         images = await self.repository.images([board.image_id for board in boards])

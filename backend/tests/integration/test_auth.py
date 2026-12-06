@@ -1,13 +1,16 @@
 import asyncio
 from datetime import UTC, datetime, timedelta
+from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
 import pytest
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
-from app.domain.auth import RefreshSession, Role
+from app.domain.auth import GoogleIdentity, RefreshSession, Role
 from app.infra.repositories.auth import RefreshRow, SqlAuthRepository, UserRow
+from app.services.auth import AuthService
+from app.services.errors import AdminRequired
 
 
 async def test_refresh_rotation_consumes_digest_once_and_does_not_extend_expiry(sessions):
@@ -57,3 +60,36 @@ async def test_db_rejects_invalid_roles_and_refresh_sessions_without_users(sessi
         )
         with pytest.raises(IntegrityError):
             await session.commit()
+
+
+async def test_panel_email_allowlist_registers_by_subject_and_db_role_cannot_bypass_it(sessions):
+    subject = str(uuid4())
+    google = Mock()
+    google.verify = AsyncMock(return_value=GoogleIdentity(subject, "admin@gmail.com"))
+    async with sessions() as session:
+        service = AuthService(
+            SqlAuthRepository(session),
+            google,
+            Mock(),
+            "mobile",
+            "panel",
+            600,
+            3600,
+            lambda: datetime.now(UTC),
+            ("admin@gmail.com",),
+        )
+        panel_user = await service.administrator("fixture-token")
+        assert panel_user.role is Role.ADMIN
+    async with sessions() as session:
+        repository = SqlAuthRepository(session)
+        stored = await repository.user_for_subject(subject)
+        assert stored.id == panel_user.id
+        assert stored.role is Role.USER
+        service.repository = repository
+        assert (await service.administrator("fixture-token")).id == stored.id
+        row = await session.get(UserRow, stored.id)
+        row.role = "admin"
+        await session.commit()
+        service.admin_emails = ()
+        with pytest.raises(AdminRequired):
+            await service.administrator("fixture-token")

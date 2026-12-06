@@ -11,16 +11,18 @@ from sqlalchemy import (
     ForeignKey,
     ForeignKeyConstraint,
     String,
+    delete,
     func,
     select,
 )
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Mapped, mapped_column, relationship, selectinload
 
 from app.domain.media import MediaAsset
 from app.domain.training import Board, BoardDefinition, Hold, HoldType, Position
 from app.infra.db import Base
-from app.infra.repositories.media import MediaRow
+from app.infra.repositories.media import MediaRow, SqlMediaRepository
+from app.services.errors import ResourceInUse
 
 
 class BoardRow(Base):
@@ -91,11 +93,8 @@ class HoldRow(Base):
         )
 
 
-class SqlCatalogRepository:
+class SqlCatalogRepository(SqlMediaRepository):
     """Use eager loading so converting domain values never performs implicit I/O."""
-
-    def __init__(self, session: AsyncSession) -> None:
-        self._session = session
 
     async def lock_board(self, board_id: str) -> None:
         """Take a transaction-scoped advisory lock on the slug, released at commit."""
@@ -159,6 +158,34 @@ class SqlCatalogRepository:
         rows = await self._session.scalars(select(MediaRow).where(MediaRow.id.in_(ids)))
         return {row.id: row.to_asset() for row in rows}
 
-    async def rollback(self) -> None:
-        """End the current transaction and return its connection to the pool."""
-        await self._session.rollback()
+    async def delete_board(self, board_id: str) -> list[str]:
+        """Delete holds, versions, then image rows; a referencing workout fails the first DELETE.
+
+        The workout_versions foreign key is not deferrable, so the violation is raised at once.
+        """
+        try:
+            await self._session.execute(
+                delete(HoldRow)
+                .where(HoldRow.hangboard_id == board_id)
+                .execution_options(synchronize_session=False)
+            )
+            image_ids = list(
+                await self._session.scalars(
+                    delete(BoardRow)
+                    .where(BoardRow.id == board_id)
+                    .returning(BoardRow.image_id)
+                    .execution_options(synchronize_session=False)
+                )
+            )
+        except IntegrityError:
+            # A DELETE can only violate a foreign key: a workout version uses this board.
+            raise ResourceInUse from None
+        if not image_ids:
+            return []
+        keys = await self._session.scalars(
+            delete(MediaRow)
+            .where(MediaRow.id.in_(image_ids))
+            .returning(MediaRow.object_key)
+            .execution_options(synchronize_session=False)
+        )
+        return list(keys)

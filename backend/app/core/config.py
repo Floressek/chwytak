@@ -1,10 +1,11 @@
 """Settings from environment variables (and optional .env); no config lives in code."""
 
+import re
 from functools import lru_cache
 from typing import Annotated, Literal
 
 from pydantic import Field, PositiveInt, SecretStr, field_validator, model_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 _ASYNC_DRIVER_PREFIX = "postgresql+asyncpg://"
 _SYNC_PREFIXES = ("postgres://", "postgresql://")
@@ -31,6 +32,7 @@ class Settings(BaseSettings):
     jwt_secret: SecretStr | None = None
     google_client_id: str | None = None
     google_admin_client_id: str | None = None
+    admin_email: Annotated[tuple[str, ...], NoDecode, Field(max_length=2)] = ()
     access_token_ttl_seconds: PositiveInt = 600
     refresh_token_ttl_seconds: PositiveInt = 2_592_000
 
@@ -41,6 +43,18 @@ class Settings(BaseSettings):
     r2_url_ttl_seconds: Annotated[int, Field(ge=1, le=3600)] = 300
     image_upload_max_bytes: R2UploadLimit = 10 * 1024**2
     recording_upload_max_bytes: R2UploadLimit = 100 * 1024**2
+
+    @field_validator("admin_email", mode="before")
+    @classmethod
+    def _parse_admin_email(cls, value: str | tuple[str, ...]) -> tuple[str, ...]:
+        addresses = value.split(",") if isinstance(value, str) else value
+        normalized = tuple(address.strip().casefold() for address in addresses)
+        if any(
+            len(address) > 254 or not re.fullmatch(r"[^@\s,]+@[^@\s,]+\.[^@\s,]+", address)
+            for address in normalized
+        ) or len(set(normalized)) != len(normalized):
+            raise ValueError("ADMIN_EMAIL requires distinct email addresses separated by commas")
+        return normalized
 
     @field_validator("database_url")
     @classmethod
