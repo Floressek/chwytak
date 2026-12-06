@@ -1,6 +1,40 @@
 services:
+  api:
+    build:
+      context: ./backend
+    image: hangboard-api:local
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      # Container-to-container traffic uses the service name and internal port.
+      DATABASE_URL: postgresql+asyncpg://hangboard:hangboard@db:5432/hangboard
+      ENVIRONMENT: local
+      PORT: "8000"
+    ports:
+      - "127.0.0.1:${API_PORT:-8000}:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+    command:
+      - sh
+      - -c
+      - >-
+        alembic upgrade head &&
+        exec uvicorn app.main:create_app --factory --host 0.0.0.0 --port "$$PORT"
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
+
   db:
-    image: postgres:18-alpine
+    image: postgres:18.7-alpine3.23
     # Local-only development credentials. Never reuse them outside this machine.
     environment:
       POSTGRES_USER: hangboard
@@ -8,10 +42,9 @@ services:
       POSTGRES_DB: hangboard
     ports:
       # Override POSTGRES_PORT in .env if 5432 is taken; keep DATABASE_URL in sync.
-      - "${POSTGRES_PORT:-5432}:5432"
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     volumes:
-      # Postgres 18+ images declare VOLUME /var/lib/postgresql (PGDATA is
-      # version-specific, /var/lib/postgresql/18/docker), not .../data.
+
       - pgdata:/var/lib/postgresql
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U hangboard -d hangboard"]

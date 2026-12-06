@@ -20,38 +20,80 @@ Rules for coding agents and contributors: [AGENTS.md](AGENTS.md).
 Python 3.14, uv, FastAPI, SQLAlchemy 2 (asyncpg), Alembic, pydantic-settings, httpx,
 PostgreSQL 18, Docker, GitHub Actions, SonarQube Cloud, Railway.
 
+## Current backend scope
+
+The backend implements Google ID-token exchange for mobile API tokens, refresh-token rotation,
+logout, and Google-based administrator authorization at `/api/v1/admin/me`. The mobile client and
+web panel use separate Google OAuth client IDs. See [the mobile contract](mobile/README.md).
+
+The media foundation supports private Cloudflare R2 objects, JPEG/PNG/MP4 signature checks,
+actual file-size limits, and short-lived signed GET URLs. Format checks recognize container
+signatures; they do not fully decode or transcode files. Storage calls run outside the event loop.
+Media upload and read endpoints are not implemented. Any future caller must check access before
+requesting a signed URL. There is no standalone public file API.
+
+Media writes use one service-owned commit with automatic flushing. Confirmed constraint or
+data errors trigger rollback and object cleanup; an unknown commit outcome preserves the
+object and is logged.
+
+The catalog, training plans, Flutter app, and Streamlit panel are not implemented yet. The first
+version excludes the timer, live sessions, sharing, and video transcoding; the exact scope is in
+[the architecture decisions](docs/architecture-decisions.md).
+
 ## Local setup
 
-Requirements: [uv](https://docs.astral.sh/uv/) **0.13.5 or newer** and Docker with Compose.
-uv downloads Python 3.14 if it is missing.
+### Docker: API and database
 
-1. `cp .env.example .env`. The default `DATABASE_URL` points at the Postgres from `docker-compose.yml`.
-2. `docker compose up -d db`. This starts PostgreSQL 18 on `localhost:5432`. If that port is taken,
-   set `POSTGRES_PORT` in `.env` and use the same port in `DATABASE_URL`.
-3. `cd backend && uv sync`. This installs the locked dependencies from `uv.lock`, dev tools included.
-4. `uv run alembic upgrade head`. This applies the migrations.
-5. `uv run uvicorn app.main:create_app --factory --reload`. The API runs at <http://localhost:8000>,
-   Swagger at <http://localhost:8000/docs> and the healthcheck at <http://localhost:8000/health>.
+Requirements: a running Docker engine with Compose **2.24.0 or newer**. GNU Make provides
+shortcuts; the equivalent Docker commands are shown below. Local boot does not need Python or uv
+installed on the host.
 
-Install the pre-commit hooks once, from the repository root:
-`uv run --directory backend pre-commit install`. They run ruff, mypy and basic file checks.
-
-### Make shortcuts
-
-A root `Makefile` wraps the steps above. Run `make` to list all targets. The most common ones:
+From the repository root:
 
 ```bash
-make install   # step 3
-make dev       # steps 2, 4 and 5: start Postgres, migrate, run the API with reload
-make lint      # ruff + mypy
-make test      # unit tests with the CI coverage gates
-make check     # lint + test, run before opening a PR
+make boot       # build the backend image, start PostgreSQL, migrate, wait for /health
+make logs       # follow API and database logs
+make down       # stop the stack; keep the database volume
 ```
 
-Targets that start containers or run migrations need Docker and a `.env` file. On Windows, GNU Make
-is available from Chocolatey or Scoop (`choco install make`).
+Without Make, use `docker compose up -d --build --wait api`, `docker compose logs -f`, and
+`docker compose down` respectively. Re-run `make boot` after changing backend code or dependencies;
+this uses the production image without source bind mounts or auto-reload.
+
+The API runs at <http://localhost:8000>, Swagger at <http://localhost:8000/docs>, and the healthcheck
+at <http://localhost:8000/health>. PostgreSQL is available on `localhost:5432`. Both ports bind only
+to the local machine. PostgreSQL data stays in the named `pgdata` volume.
+
+Basic boot works without a `.env` file. Copy `.env.example` to `.env` and fill in the Google, JWT,
+and R2 values to enable those features. `API_PORT` and `POSTGRES_PORT` change the host ports.
+Inside the API container Compose always uses `db:5432` and the local development database
+credentials; the host-side `DATABASE_URL` does not replace that container connection.
+Startup waits for PostgreSQL, applies `alembic upgrade head`, then starts the API. A migration
+failure stops API startup. Google and R2 credentials are not required for `/health`.
+
+### Python on the host: development with reload
+
+Requirements: Docker, and [uv](https://docs.astral.sh/uv/) **0.13.5 or newer**. uv downloads
+Python 3.14 if needed. Copy `.env.example` to `.env`; `DATABASE_URL` must use `localhost` and the
+same port as `POSTGRES_PORT`.
+
+```bash
+make install    # install locked dependencies, including development tools
+make dev        # start PostgreSQL, migrate, run the API with auto-reload
+```
+
+Stop the containerized API with `docker compose stop api` before switching to this workflow to
+free its host port. Host-side uvicorn uses port 8000; `API_PORT` controls only the Compose mapping.
+
+Install pre-commit hooks once with `make hooks`. Use `make lint`, `make test`, or `make check` for
+the quality gates, and `make test-integration` against the migrated local database. Run `make`
+to list every target. `make up` starts just PostgreSQL, and `make migrate` applies migrations with
+host-side uv. On Windows, GNU Make is available from Chocolatey or Scoop (`choco install make`).
 
 ## Tests and quality checks
+
+Docstrings explain non-obvious public contracts; self-explanatory functions do not need them.
+Module and class docstrings remain required. See [the coding conventions](AGENTS.md).
 
 Run these from `backend/`:
 
@@ -63,8 +105,9 @@ uv run coverage report --include='app/domain/*' --fail-under=90    # domain: 90%
 uv run pytest tests/integration                                   # needs Postgres + DATABASE_URL
 ```
 
-Unit tests use no database and no network. The integration test checks `/health` against a real
-PostgreSQL and skips itself when `DATABASE_URL` is not set.
+Unit tests use no database and no network. Integration tests check `/health`, refresh-token
+rotation, and authentication constraints against a real PostgreSQL. Apply migrations first with
+`uv run alembic upgrade head`. Integration tests skip when `DATABASE_URL` is not configured.
 
 ## Pipeline
 
@@ -116,16 +159,33 @@ Each one has its own values:
 | --- | --- |
 | `DATABASE_URL` | `${{Postgres.DATABASE_URL}}`. `postgresql://` is rewritten to asyncpg in code. |
 | `ENVIRONMENT` | `staging` or `production` |
-| `JWT_SECRET`, `GOOGLE_CLIENT_ID` | Authentication (not used yet) |
-| `CF_ACCOUNT_ID`, `CF_STREAM_TOKEN`, `CF_WEBHOOK_SECRET` | Cloudflare Stream (not used yet) |
+| `JWT_SECRET` | Random signing secret of at least 32 bytes for mobile API access tokens. |
+| `GOOGLE_CLIENT_ID` | Server OAuth client ID used by Android Google Sign-In. |
+| `GOOGLE_ADMIN_CLIENT_ID` | Separate web OAuth client ID used by the Streamlit panel. |
+| `ACCESS_TOKEN_TTL_SECONDS`, `REFRESH_TOKEN_TTL_SECONDS` | Defaults: 600 and 2592000; refresh rotation preserves the original session expiry. |
+| `R2_ACCOUNT_ID`, `R2_BUCKET` | Cloudflare account ID and private bucket name. |
+| `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | S3 credentials scoped to the private bucket. |
+| `R2_URL_TTL_SECONDS` | Signed read URL lifetime; default 300, range 1–3600 seconds. |
+| `IMAGE_UPLOAD_MAX_BYTES`, `RECORDING_UPLOAD_MAX_BYTES` | Defaults: 10485760 and 104857600 bytes. |
 | `LOG_LEVEL` | Optional, defaults to `INFO` |
+
+Keep the R2 bucket private, with public access disabled. The adapter uses the account endpoint
+`https://<ACCOUNT_ID>.r2.cloudflarestorage.com`, region `auto`, and S3 Signature V4.
+See [Cloudflare’s boto3 setup](https://developers.cloudflare.com/r2/examples/aws/boto3/).
+No media domain or Cloudflare Stream service is required.
 
 Railway injects `PORT` and the container listens on it.
 
 **Railway service settings** (configured in the dashboard): Dockerfile builder, Dockerfile path
 `Dockerfile` (the upload uses `backend/` as its root), healthcheck path `/health`, pre-deploy
-command `alembic upgrade head`, and GitHub autodeploy off. Railway deprecated config as code
-(`railway.toml`) for new services, so these settings are not stored in the repository yet.
+command `alembic upgrade head`, and GitHub autodeploy off. The container reads Railway's `PORT`
+and starts only the backend. PostgreSQL is a separate Railway service referenced by `DATABASE_URL`;
+the local Compose stack is not deployed to Railway. Keep migrations in pre-deploy so they finish
+before traffic switches to the new app version.
+
+Railway deprecated `railway.json` / `railway.toml` for new services; this project uses the dashboard
+settings described above. See [Railway's config documentation](https://docs.railway.com/config-as-code)
+and [Dockerfile deployment guide](https://docs.railway.com/builds/dockerfiles).
 
 ## Diagrams
 

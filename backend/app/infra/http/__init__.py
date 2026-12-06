@@ -1,1 +1,1 @@
-"""Outbound httpx clients (Google JWKS, Cloudflare Stream)."""
+"""Google identity verification and mobile token signing."""

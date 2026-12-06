@@ -4,7 +4,7 @@ BACKEND := backend
 RUN := uv run --directory $(BACKEND)
 
 .DEFAULT_GOAL := help
-.PHONY: help install hooks up down logs migrate migration run dev \
+.PHONY: help install hooks boot up down logs migrate migration run dev \
         format lint test test-integration check docker-build
 
 define HELP
@@ -13,13 +13,14 @@ Usage: make <target>
 Local environment
   install           Install backend dependencies from uv.lock (dev tools included)
   hooks             Install the pre-commit git hooks
+  boot              Build and start API + PostgreSQL, migrate, wait for health
   up                Start PostgreSQL (docker compose) and wait until it is healthy
-  down              Stop PostgreSQL (data volume is kept)
-  logs              Follow the PostgreSQL logs
+  down              Stop the local stack (database volume is kept)
+  logs              Follow the local service logs
   migrate           Apply migrations (alembic upgrade head)
   migration m=MSG   Autogenerate a new migration, e.g. make migration m="add users"
   run               Start the API with auto-reload on http://localhost:8000
-  dev               up + migrate + run
+  dev               Start PostgreSQL, migrate, run API on the host with reload
 
 Quality (same gates as CI)
   format            Auto-fix lint issues and format the code
@@ -40,6 +41,9 @@ install:
 hooks:
 	$(RUN) pre-commit install
 
+boot:
+	docker compose up -d --build --wait api
+
 up:
 	docker compose up -d --wait db
 
@@ -47,7 +51,7 @@ down:
 	docker compose down
 
 logs:
-	docker compose logs -f db
+	docker compose logs -f
 
 migrate:
 	$(RUN) alembic upgrade head
@@ -59,7 +63,11 @@ migration:
 run:
 	$(RUN) uvicorn app.main:create_app --factory --reload
 
-dev: up migrate run
+# Keep boot steps sequential even when make is invoked with -j.
+dev:
+	docker compose up -d --wait db
+	$(RUN) alembic upgrade head
+	$(RUN) uvicorn app.main:create_app --factory --reload
 
 format:
 	$(RUN) ruff check --fix .

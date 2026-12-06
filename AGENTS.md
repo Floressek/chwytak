@@ -55,8 +55,11 @@ uv run pytest tests/integration   # needs a running Postgres (docker compose up 
 ```
 
 From the repository root, `make check` runs the same lint and unit-test gates (`make` lists every
-target). Keep `Makefile` recipes limited to `uv`/`docker` commands so they work under both
-`cmd.exe` and sh.
+target). `make boot` builds and starts the local API and PostgreSQL through Compose, applies
+migrations, and waits for health. It needs Docker Compose >= 2.24.0, but no host Python or uv.
+`make dev` runs the API on the host with reload and uses only PostgreSQL from Compose.
+`make down` stops containers and keeps the database volume. Keep `Makefile` recipes limited
+to `uv`/`docker` commands so they work under both `cmd.exe` and sh.
 
 Report the results honestly, failures included. If a check cannot run (no Docker, no database),
 say so.
@@ -67,10 +70,12 @@ say so.
   if one is unavoidable, use a specific error code.
 - **All code and config comments are in English.** Markdown docs other than README and AGENTS
   may be in Polish.
-- **Docstrings are short.** Usually one line that adds what the code doesn't show (the why, or a
-  gotcha). Never restate the code. Add `Args:`/`Returns:` only for genuinely non-obvious parameters.
-  Ruff `D` rules (Google convention) require a docstring on every module, class and public function
-  in `app/` and `migrations/`. Tests are exempt.
+- **Docstrings are short and useful.** Document public functions and methods when their contract,
+  side effects or constraints are not clear from their names and types. Usually one line is enough;
+  never restate the code. Private helpers normally need no docstring. Add `Args:`/`Returns:` only
+  for genuinely non-obvious parameters. Ruff `D` rules use Google convention and require module
+  and class docstrings in `app/` and `migrations/`; self-explanatory functions and methods are exempt.
+  Tests are exempt from docstring rules.
 - Put tricky details in a one-line comment next to the line they concern, not in a long docstring.
 - All configuration comes from the environment through `app.core.config.Settings`. Never read
   `os.environ` elsewhere. Secrets are `SecretStr`.

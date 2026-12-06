@@ -6,9 +6,12 @@ requires-python = ">=3.14,<3.15"
 dependencies = [
     "alembic>=1.20.1",
     "asyncpg>=0.32.0",
+    "boto3>=1.44.1",
     "fastapi>=0.162.4",
     "httpx>=0.28.1",
     "pydantic-settings>=2.16.2",
+    "pyjwt[crypto]>=2.15.1",
+    "python-multipart>=0.0.34",
     "sqlalchemy[asyncio]>=2.1.8",
     "uvicorn[standard]>=0.54.0",
 ]
@@ -43,12 +46,14 @@ select = [
     "SIM",      # flake8-simplify
     "S",        # flake8-bandit
     "ASYNC",    # flake8-async
-    "D",        # pydocstyle: every module/class/public function documents its logic
+    "D",        # pydocstyle: Google convention for non-obvious public contracts
     "RUF",
 ]
 ignore = [
     "D105",     # magic methods are self-describing
     "D107",     # document constructors on the class instead
+    "D102",     # self-explanatory public methods do not need boilerplate docstrings
+    "D103",     # document public functions when their contract is not obvious
 ]
 
 [tool.ruff.lint.pydocstyle]
