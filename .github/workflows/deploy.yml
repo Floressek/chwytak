@@ -4,28 +4,26 @@ on:
   workflow_run:
     workflows: [CI]
     types: [completed]
-    branches: [main, dev]
+    branches: [main]
 
 permissions:
   contents: read
 
-# One deploy at a time per branch; never cancel a deploy that is already running.
+# One deploy at a time; never cancel a deploy that is already running.
 concurrency:
-  group: deploy-${{ github.event.workflow_run.head_branch }}
+  group: deploy-development
   cancel-in-progress: false
 
 jobs:
   deploy:
-    # Only a green CI run triggered by a push (not a PR whose head branch is "main"/"dev").
+    # Deploy only after a green CI run triggered by a push to main.
     # Skipped until the repository variable DEPLOY_ENABLED is set to "true" (Railway ready).
     if: >-
       vars.DEPLOY_ENABLED == 'true' &&
       github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.event == 'push'
     runs-on: ubuntu-latest
-    # dev -> staging, main -> production. RAILWAY_TOKEN and APP_URL are secrets of the
-    # GitHub environment, each holding the project token of the matching Railway environment.
-    environment: ${{ github.event.workflow_run.head_branch == 'main' && 'production' || 'staging' }}
+    environment: development
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -37,7 +35,7 @@ jobs:
         run: npm install -g @railway/cli@5.71.0
       - name: Deploy to Railway
         # --ci streams build logs and exits 1 on a failed deploy.
-        run: railway up backend --path-as-root --ci --service api
+        run: railway up backend --path-as-root --ci --service api --environment development
         env:
           RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
       - name: Smoke test

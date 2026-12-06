@@ -119,8 +119,9 @@ say so.
 - Job names in `ci.yml` (`backend-lint`, `backend-unit`, `sonar`, `build`) are required checks in
   branch protection. Don't rename them without telling the maintainer.
 - Pin GitHub Actions to exact release tags and Docker images to exact versions.
-- Branch flow: feature branch -> PR into `dev` (deploys to staging) -> PR into `main` (deploys to
-  production). Never target `main` directly.
+- Branch flow for this POC: feature branch -> PR into `main`. After green CI, `main` deploys to
+  the single `development` environment on Railway. There is no separate `dev` branch or
+  staging/production deployment.
 - Commit messages, when the maintainer writes them, follow Conventional Commits (`feat:`, `fix:`,
   `chore:`, `ci:`, `docs:`, `test:`, `build:`, `refactor:`).
 

@@ -42,6 +42,12 @@ i logujemy jego identyfikator.
 
 ### Uruchamianie lokalne i Railway
 
+Dla POC używamy przepływu `feature -> PR do main`, bez osobnej gałęzi `dev`. CI uruchamia się
+dla PR-ów do `main` i pushów na `main`. Po zielonym CI dla pusha wdrażamy do jednego środowiska
+`development` na Railway. GitHub używa środowiska o tej samej nazwie, z tokenem projektu
+ograniczonym do tego środowiska i adresem API do testu `/health`. PR nie uruchamia wdrożenia.
+SonarQube Cloud analizuje `main` i PR-y do `main`, zgodnie z ograniczeniami planu Free.
+
 Lokalny `make boot` buduje obraz backendu i uruchamia API oraz PostgreSQL w Docker Compose.
 API czeka na gotowość bazy, wykonuje migracje i dopiero potem rozpoczyna obsługę żądań.
 Wolumen bazy pozostaje po `make down`. Alternatywny `make dev` uruchamia backend na hoście

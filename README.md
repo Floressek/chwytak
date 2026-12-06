@@ -111,7 +111,10 @@ rotation, and authentication constraints against a real PostgreSQL. Apply migrat
 
 ## Pipeline
 
-**CI** (`.github/workflows/ci.yml`) runs on every pull request and on every push to `dev` or `main`:
+**CI** (`.github/workflows/ci.yml`) runs on pull requests targeting `main` and on pushes to `main`.
+For this POC, feature branches go directly through a PR into `main`; there is no separate `dev` branch.
+Set the main branch in SonarQube Cloud to `main` to match the Free plan
+([plan limits](https://docs.sonarsource.com/sonarqube-cloud/administering-sonarcloud/managing-subscription/subscription-plans)).
 
 | Job | What it does | Blocks merge |
 | --- | --- | --- |
@@ -122,12 +125,13 @@ rotation, and authentication constraints against a real PostgreSQL. Apply migrat
 | `build` | `docker build` of the backend image, without pushing it | yes |
 | `mobile` | Commented out; enabled once the Flutter project exists | – |
 
-**CD** (`.github/workflows/deploy.yml`) runs after a green CI run for a push. A push to `dev`
-deploys to `staging` and a push to `main` deploys to `production`. The deploy job is skipped until
+**CD** (`.github/workflows/deploy.yml`) deploys a push to `main` after its CI run succeeds.
+The only deployment target is the Railway `development` environment. Pull requests do not deploy.
+The deploy job is skipped until
 the repository variable `DEPLOY_ENABLED` is set to `true` (Settings → Secrets and variables →
 Actions → Variables):
 
-1. `railway up backend --path-as-root --ci --service api` builds the image from `backend/Dockerfile`.
+1. `railway up backend --path-as-root --ci --service api --environment development` builds the image from `backend/Dockerfile`.
 2. Railway runs the pre-deploy command `alembic upgrade head`. If it fails, the deploy stops and the
    previous version keeps serving.
 3. Railway switches traffic once `/health` returns 200. That happens only after a successful
@@ -139,13 +143,13 @@ Actions → Variables):
 All configuration comes from environment variables. The full list is in [`.env.example`](.env.example).
 The repository contains no secrets.
 
-**GitHub environments** (Settings → Environments): `staging` for `dev` and `production` for `main`.
-Each one has its own values:
+**GitHub environment** (Settings → Environments): create `development` and allow deployments
+from `main`. Add these secrets to that environment:
 
 | Environment secret | Purpose |
 | --- | --- |
-| `RAILWAY_TOKEN` | Project token of the matching Railway environment (`railway up`) |
-| `APP_URL` | Public URL of the service, e.g. `https://api-staging.up.railway.app` (smoke test) |
+| `RAILWAY_TOKEN` | Project token scoped to this project and its Railway `development` environment |
+| `APP_URL` | Public URL of the service, e.g. `https://api-development.up.railway.app` (smoke test) |
 
 **Repository secret** (Settings → Secrets and variables → Actions):
 
@@ -153,12 +157,12 @@ Each one has its own values:
 | --- | --- |
 | `SONAR_TOKEN` | SonarQube Cloud analysis token |
 
-**Railway variables** (service `api`, per environment):
+**Railway variables** (service `api`, environment `development`):
 
 | Variable | Value |
 | --- | --- |
 | `DATABASE_URL` | `${{Postgres.DATABASE_URL}}`. `postgresql://` is rewritten to asyncpg in code. |
-| `ENVIRONMENT` | `staging` or `production` |
+| `ENVIRONMENT` | `development` |
 | `JWT_SECRET` | Random signing secret of at least 32 bytes for mobile API access tokens. |
 | `GOOGLE_CLIENT_ID` | Server OAuth client ID used by Android Google Sign-In. |
 | `GOOGLE_ADMIN_CLIENT_ID` | Separate web OAuth client ID used by the Streamlit panel. |
