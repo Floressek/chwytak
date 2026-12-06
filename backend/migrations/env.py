@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 
 from app.core.config import get_settings
 from app.infra.db import Base
-from app.infra.repositories import auth, media  # noqa: F401
+from app.infra.repositories import auth, catalog, media, workouts  # noqa: F401
 
 config = context.config
 

@@ -6,7 +6,7 @@ from uuid import UUID
 import jwt
 from pydantic import BaseModel, Field, SecretStr, ValidationError
 
-from app.services.auth import AuthUnavailable, InvalidCredentials
+from app.services.errors import AuthUnavailable, InvalidCredentials
 
 _ISSUER = "hangboard-trainer"
 _AUDIENCE = "hangboard-mobile-api"

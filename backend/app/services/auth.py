@@ -10,20 +10,9 @@ from typing import Protocol
 from uuid import UUID
 
 from app.domain.auth import RefreshSession, Role, User
+from app.services.errors import AdminRequired, AuthUnavailable, InvalidCredentials
 
 logger = logging.getLogger(__name__)
-
-
-class InvalidCredentials(Exception):
-    """A credential is invalid, expired or intended for another client."""
-
-
-class AdminRequired(Exception):
-    """A verified Google identity has not been promoted by an operator."""
-
-
-class AuthUnavailable(Exception):
-    """An authentication provider or configuration is unavailable."""
 
 
 class GoogleVerifier(Protocol):
@@ -36,7 +25,8 @@ class GoogleVerifier(Protocol):
 class AccessTokens(Protocol):
     """Issue and validate credentials for the mobile API only."""
 
-    def issue(self, user_id: UUID, expires_at: datetime) -> str: ...
+    def issue(self, user_id: UUID, expires_at: datetime) -> str:
+        """Sign a mobile access token for the user, valid until expires_at."""
 
     def verify(self, token: str, now: datetime) -> UUID:
         """Return the identity bound to a valid access credential."""
@@ -60,7 +50,8 @@ class AuthRepository(Protocol):
     async def delete_refresh(self, digest: str) -> None:
         """Invalidate a refresh session if it exists."""
 
-    async def commit(self) -> None: ...
+    async def commit(self) -> None:
+        """Commit the staged changes of one use case."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -143,6 +134,10 @@ class AuthService:
         return MobileTokens(access, refresh or token_urlsafe(32), self.access_ttl)
 
     async def _google_subject(self, token: str, audience: str | None) -> str:
+        """Verify a Google ID token for one client ID, logging rejections without the token.
+
+        A missing client ID is a configuration error and raises AuthUnavailable.
+        """
         if not audience:
             logger.error("Google authentication is not configured")
             raise AuthUnavailable

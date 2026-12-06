@@ -5,7 +5,7 @@ from sqlalchemy import select
 
 from app.infra.repositories.auth import UserRow
 from app.infra.repositories.media import SqlMediaRepository
-from app.services.media import MediaWriteRejected
+from app.services.errors import MediaWriteRejected
 
 
 @pytest.mark.parametrize("invalid_values", [{"role": "other"}, {"google_subject": "x" * 256}])

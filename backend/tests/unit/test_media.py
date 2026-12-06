@@ -11,13 +11,13 @@ from sqlalchemy.exc import DataError, DBAPIError, IntegrityError, OperationalErr
 
 from app.domain.media import MediaAsset, MediaKind, MediaType, detect_media_type
 from app.infra.repositories.media import MediaRow, SqlMediaRepository
-from app.services.media import (
-    MediaService,
+from app.services.errors import (
     MediaWriteRejected,
     StorageUnavailable,
     UnsupportedMedia,
     UploadTooLarge,
 )
+from app.services.media import MediaService
 
 JPEG = b"\xff\xd8\xff" + b"image bytes"
 PNG = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR" + b"image bytes"

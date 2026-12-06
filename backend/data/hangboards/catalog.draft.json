@@ -1,0 +1,620 @@
+{
+  "status": "draft",
+  "coordinate_space": "full_image_normalized_top_left",
+  "notes": [
+    "Manual draft annotations from user-provided images; review before publication.",
+    "Left and right refer to the displayed image, not the assigned hand.",
+    "Type is provisional; null means the administrator must classify it.",
+    "Depth is entered by the administrator in millimetres, never inferred from pixels.",
+    "Top-surface rectangles indicate selectable areas, not exact 3D boundaries."
+  ],
+  "hangboards": [
+    {
+      "id": "beastmaker-1000",
+      "name": "Beastmaker 1000",
+      "version": 1,
+      "image_file": "beastmaker-1000.png",
+      "image_width": 1330,
+      "image_height": 376,
+      "image_sha256": "cc5f2df1aa8a4dfa2825e2d0a30dde9f34c6ab90c1a78704d02396d71ba56479",
+      "holds": [
+        {
+          "id": "bm1000_top_left",
+          "hangboard_id": "beastmaker-1000",
+          "name": "Górny lewy jug",
+          "type": "JUG",
+          "depth_mm": null,
+          "position": {
+            "x": 0.03985,
+            "y": 0.06383,
+            "width": 0.161654,
+            "height": 0.281915
+          }
+        },
+        {
+          "id": "bm1000_top_inner_left",
+          "hangboard_id": "beastmaker-1000",
+          "name": "Górna powierzchnia lewa",
+          "type": "SLOPER",
+          "depth_mm": null,
+          "position": {
+            "x": 0.215038,
+            "y": 0.050532,
+            "width": 0.156391,
+            "height": 0.162234
+          }
+        },
+        {
+          "id": "bm1000_top_center",
+          "hangboard_id": "beastmaker-1000",
+          "name": "Górna powierzchnia środkowa",
+          "type": "SLOPER",
+          "depth_mm": null,
+          "position": {
+            "x": 0.37594,
+            "y": 0.050532,
+            "width": 0.248872,
+            "height": 0.159574
+          }
+        },
+        {
+          "id": "bm1000_top_inner_right",
+          "hangboard_id": "beastmaker-1000",
+          "name": "Górna powierzchnia prawa",
+          "type": "SLOPER",
+          "depth_mm": null,
+          "position": {
+            "x": 0.630827,
+            "y": 0.050532,
+            "width": 0.158647,
+            "height": 0.162234
+          }
+        },
+        {
+          "id": "bm1000_top_right",
+          "hangboard_id": "beastmaker-1000",
+          "name": "Górny prawy jug",
+          "type": "JUG",
+          "depth_mm": null,
+          "position": {
+            "x": 0.804511,
+            "y": 0.06383,
+            "width": 0.154887,
+            "height": 0.281915
+          }
+        },
+        {
+          "id": "bm1000_upper_left",
+          "hangboard_id": "beastmaker-1000",
+          "name": "Górny otwór lewy",
+          "type": "POCKET",
+          "depth_mm": null,
+          "position": {
+            "x": 0.380451,
+            "y": 0.226064,
+            "width": 0.105263,
+            "height": 0.132979
+          }
+        },
+        {
+          "id": "bm1000_upper_right",
+          "hangboard_id": "beastmaker-1000",
+          "name": "Górny otwór prawy",
+          "type": "POCKET",
+          "depth_mm": null,
+          "position": {
+            "x": 0.515038,
+            "y": 0.226064,
+            "width": 0.105263,
+            "height": 0.132979
+          }
+        },
+        {
+          "id": "bm1000_middle_outer_left",
+          "hangboard_id": "beastmaker-1000",
+          "name": "Środkowy skrajny lewy",
+          "type": "POCKET",
+          "depth_mm": null,
+          "position": {
+            "x": 0.032331,
+            "y": 0.425532,
+            "width": 0.145865,
+            "height": 0.143617
+          }
+        },
+        {
+          "id": "bm1000_middle_left",
+          "hangboard_id": "beastmaker-1000",
+          "name": "Środkowy lewy",
+          "type": "POCKET",
+          "depth_mm": null,
+          "position": {
+            "x": 0.201504,
+            "y": 0.425532,
+            "width": 0.07594,
+            "height": 0.140957
+          }
+        },
+        {
+          "id": "bm1000_middle_inner_left",
+          "hangboard_id": "beastmaker-1000",
+          "name": "Środkowy wewnętrzny lewy",
+          "type": "POCKET",
+          "depth_mm": null,
+          "position": {
+            "x": 0.293985,
+            "y": 0.425532,
+            "width": 0.110526,
+            "height": 0.140957
+          }
+        },
+        {
+          "id": "bm1000_middle_center",
+          "hangboard_id": "beastmaker-1000",
+          "name": "Środkowy centralny",
+          "type": "POCKET",
+          "depth_mm": null,
+          "position": {
+            "x": 0.418797,
+            "y": 0.425532,
+            "width": 0.161654,
+            "height": 0.146277
+          }
+        },
+        {
+          "id": "bm1000_middle_inner_right",
+          "hangboard_id": "beastmaker-1000",
+          "name": "Środkowy wewnętrzny prawy",
+          "type": "POCKET",
+          "depth_mm": null,
+          "position": {
+            "x": 0.596241,
+            "y": 0.425532,
+            "width": 0.109023,
+            "height": 0.143617
+          }
+        },
+        {
+          "id": "bm1000_middle_right",
+          "hangboard_id": "beastmaker-1000",
+          "name": "Środkowy prawy",
+          "type": "POCKET",
+          "depth_mm": null,
+          "position": {
+            "x": 0.725564,
+            "y": 0.425532,
+            "width": 0.075188,
+            "height": 0.143617
+          }
+        },
+        {
+          "id": "bm1000_middle_outer_right",
+          "hangboard_id": "beastmaker-1000",
+          "name": "Środkowy skrajny prawy",
+          "type": "POCKET",
+          "depth_mm": null,
+          "position": {
+            "x": 0.822556,
+            "y": 0.425532,
+            "width": 0.145113,
+            "height": 0.146277
+          }
+        },
+        {
+          "id": "bm1000_bottom_outer_left",
+          "hangboard_id": "beastmaker-1000",
+          "name": "Dolny skrajny lewy",
+          "type": "POCKET",
+          "depth_mm": null,
+          "position": {
+            "x": 0.11203,
+            "y": 0.662234,
+            "width": 0.157143,
+            "height": 0.151596
+          }
+        },
+        {
+          "id": "bm1000_bottom_left",
+          "hangboard_id": "beastmaker-1000",
+          "name": "Dolny lewy",
+          "type": "POCKET",
+          "depth_mm": null,
+          "position": {
+            "x": 0.290226,
+            "y": 0.662234,
+            "width": 0.077444,
+            "height": 0.148936
+          }
+        },
+        {
+          "id": "bm1000_bottom_inner_left",
+          "hangboard_id": "beastmaker-1000",
+          "name": "Dolny wewnętrzny lewy",
+          "type": "POCKET",
+          "depth_mm": null,
+          "position": {
+            "x": 0.386466,
+            "y": 0.662234,
+            "width": 0.108271,
+            "height": 0.151596
+          }
+        },
+        {
+          "id": "bm1000_bottom_inner_right",
+          "hangboard_id": "beastmaker-1000",
+          "name": "Dolny wewnętrzny prawy",
+          "type": "POCKET",
+          "depth_mm": null,
+          "position": {
+            "x": 0.514286,
+            "y": 0.662234,
+            "width": 0.103008,
+            "height": 0.151596
+          }
+        },
+        {
+          "id": "bm1000_bottom_right",
+          "hangboard_id": "beastmaker-1000",
+          "name": "Dolny prawy",
+          "type": "POCKET",
+          "depth_mm": null,
+          "position": {
+            "x": 0.636842,
+            "y": 0.662234,
+            "width": 0.077444,
+            "height": 0.148936
+          }
+        },
+        {
+          "id": "bm1000_bottom_outer_right",
+          "hangboard_id": "beastmaker-1000",
+          "name": "Dolny skrajny prawy",
+          "type": "POCKET",
+          "depth_mm": null,
+          "position": {
+            "x": 0.733835,
+            "y": 0.662234,
+            "width": 0.157895,
+            "height": 0.151596
+          }
+        }
+      ]
+    },
+    {
+      "id": "beastmaker-2000",
+      "name": "Beastmaker 2000",
+      "version": 1,
+      "image_file": "beastmaker-2000.png",
+      "image_width": 1318,
+      "image_height": 409,
+      "image_sha256": "eff8c606fedc4e56f205a3f461747c297a247bdc880e50362ff72b77b52c7a19",
+      "holds": [
+        {
+          "id": "bm2000_top_outer_left",
+          "hangboard_id": "beastmaker-2000",
+          "name": "Górna powierzchnia skrajna lewa",
+          "type": "SLOPER",
+          "depth_mm": null,
+          "position": {
+            "x": 0.044006,
+            "y": 0.112469,
+            "width": 0.144158,
+            "height": 0.276284
+          }
+        },
+        {
+          "id": "bm2000_top_left",
+          "hangboard_id": "beastmaker-2000",
+          "name": "Górna powierzchnia lewa",
+          "type": "SLOPER",
+          "depth_mm": null,
+          "position": {
+            "x": 0.198027,
+            "y": 0.107579,
+            "width": 0.157056,
+            "height": 0.141809
+          }
+        },
+        {
+          "id": "bm2000_top_center",
+          "hangboard_id": "beastmaker-2000",
+          "name": "Górna powierzchnia środkowa",
+          "type": "SLOPER",
+          "depth_mm": null,
+          "position": {
+            "x": 0.363429,
+            "y": 0.107579,
+            "width": 0.283763,
+            "height": 0.122249
+          }
+        },
+        {
+          "id": "bm2000_top_right",
+          "hangboard_id": "beastmaker-2000",
+          "name": "Górna powierzchnia prawa",
+          "type": "SLOPER",
+          "depth_mm": null,
+          "position": {
+            "x": 0.650986,
+            "y": 0.107579,
+            "width": 0.155539,
+            "height": 0.141809
+          }
+        },
+        {
+          "id": "bm2000_top_outer_right",
+          "hangboard_id": "beastmaker-2000",
+          "name": "Górna powierzchnia skrajna prawa",
+          "type": "SLOPER",
+          "depth_mm": null,
+          "position": {
+            "x": 0.816388,
+            "y": 0.112469,
+            "width": 0.14264,
+            "height": 0.276284
+          }
+        },
+        {
+          "id": "bm2000_upper_left",
+          "hangboard_id": "beastmaker-2000",
+          "name": "Górny otwór lewy",
+          "type": null,
+          "depth_mm": null,
+          "position": {
+            "x": 0.383915,
+            "y": 0.234719,
+            "width": 0.103945,
+            "height": 0.139364
+          }
+        },
+        {
+          "id": "bm2000_upper_right",
+          "hangboard_id": "beastmaker-2000",
+          "name": "Górny otwór prawy",
+          "type": null,
+          "depth_mm": null,
+          "position": {
+            "x": 0.520486,
+            "y": 0.234719,
+            "width": 0.100152,
+            "height": 0.139364
+          }
+        },
+        {
+          "id": "bm2000_middle_outer_left",
+          "hangboard_id": "beastmaker-2000",
+          "name": "Środkowy skrajny lewy",
+          "type": null,
+          "depth_mm": null,
+          "position": {
+            "x": 0.043247,
+            "y": 0.420538,
+            "width": 0.137329,
+            "height": 0.134474
+          }
+        },
+        {
+          "id": "bm2000_middle_round_left",
+          "hangboard_id": "beastmaker-2000",
+          "name": "Środkowy okrągły lewy",
+          "type": "POCKET",
+          "depth_mm": null,
+          "position": {
+            "x": 0.191199,
+            "y": 0.403423,
+            "width": 0.039454,
+            "height": 0.129584
+          }
+        },
+        {
+          "id": "bm2000_middle_left",
+          "hangboard_id": "beastmaker-2000",
+          "name": "Środkowy lewy",
+          "type": null,
+          "depth_mm": null,
+          "position": {
+            "x": 0.241275,
+            "y": 0.422983,
+            "width": 0.078149,
+            "height": 0.132029
+          }
+        },
+        {
+          "id": "bm2000_middle_inner_left",
+          "hangboard_id": "beastmaker-2000",
+          "name": "Środkowy wewnętrzny lewy",
+          "type": null,
+          "depth_mm": null,
+          "position": {
+            "x": 0.336874,
+            "y": 0.422983,
+            "width": 0.078907,
+            "height": 0.132029
+          }
+        },
+        {
+          "id": "bm2000_middle_center",
+          "hangboard_id": "beastmaker-2000",
+          "name": "Środkowy centralny",
+          "type": null,
+          "depth_mm": null,
+          "position": {
+            "x": 0.42868,
+            "y": 0.420538,
+            "width": 0.145675,
+            "height": 0.136919
+          }
+        },
+        {
+          "id": "bm2000_middle_inner_right",
+          "hangboard_id": "beastmaker-2000",
+          "name": "Środkowy wewnętrzny prawy",
+          "type": null,
+          "depth_mm": null,
+          "position": {
+            "x": 0.591047,
+            "y": 0.422983,
+            "width": 0.07739,
+            "height": 0.132029
+          }
+        },
+        {
+          "id": "bm2000_middle_right",
+          "hangboard_id": "beastmaker-2000",
+          "name": "Środkowy prawy",
+          "type": null,
+          "depth_mm": null,
+          "position": {
+            "x": 0.682853,
+            "y": 0.422983,
+            "width": 0.078907,
+            "height": 0.132029
+          }
+        },
+        {
+          "id": "bm2000_middle_round_right",
+          "hangboard_id": "beastmaker-2000",
+          "name": "Środkowy okrągły prawy",
+          "type": "POCKET",
+          "depth_mm": null,
+          "position": {
+            "x": 0.776935,
+            "y": 0.403423,
+            "width": 0.038695,
+            "height": 0.129584
+          }
+        },
+        {
+          "id": "bm2000_middle_outer_right",
+          "hangboard_id": "beastmaker-2000",
+          "name": "Środkowy skrajny prawy",
+          "type": null,
+          "depth_mm": null,
+          "position": {
+            "x": 0.827011,
+            "y": 0.420538,
+            "width": 0.138088,
+            "height": 0.134474
+          }
+        },
+        {
+          "id": "bm2000_bottom_outer_left",
+          "hangboard_id": "beastmaker-2000",
+          "name": "Dolny skrajny lewy",
+          "type": null,
+          "depth_mm": null,
+          "position": {
+            "x": 0.046282,
+            "y": 0.660147,
+            "width": 0.135053,
+            "height": 0.136919
+          }
+        },
+        {
+          "id": "bm2000_bottom_round_left",
+          "hangboard_id": "beastmaker-2000",
+          "name": "Dolny okrągły lewy",
+          "type": "POCKET",
+          "depth_mm": null,
+          "position": {
+            "x": 0.192716,
+            "y": 0.660147,
+            "width": 0.040212,
+            "height": 0.134474
+          }
+        },
+        {
+          "id": "bm2000_bottom_left",
+          "hangboard_id": "beastmaker-2000",
+          "name": "Dolny lewy",
+          "type": null,
+          "depth_mm": null,
+          "position": {
+            "x": 0.242033,
+            "y": 0.660147,
+            "width": 0.07739,
+            "height": 0.136919
+          }
+        },
+        {
+          "id": "bm2000_bottom_inner_left",
+          "hangboard_id": "beastmaker-2000",
+          "name": "Dolny wewnętrzny lewy",
+          "type": null,
+          "depth_mm": null,
+          "position": {
+            "x": 0.331563,
+            "y": 0.660147,
+            "width": 0.078907,
+            "height": 0.136919
+          }
+        },
+        {
+          "id": "bm2000_bottom_center",
+          "hangboard_id": "beastmaker-2000",
+          "name": "Dolny centralny",
+          "type": null,
+          "depth_mm": null,
+          "position": {
+            "x": 0.419575,
+            "y": 0.660147,
+            "width": 0.163885,
+            "height": 0.136919
+          }
+        },
+        {
+          "id": "bm2000_bottom_inner_right",
+          "hangboard_id": "beastmaker-2000",
+          "name": "Dolny wewnętrzny prawy",
+          "type": null,
+          "depth_mm": null,
+          "position": {
+            "x": 0.593323,
+            "y": 0.660147,
+            "width": 0.07739,
+            "height": 0.136919
+          }
+        },
+        {
+          "id": "bm2000_bottom_right",
+          "hangboard_id": "beastmaker-2000",
+          "name": "Dolny prawy",
+          "type": null,
+          "depth_mm": null,
+          "position": {
+            "x": 0.681335,
+            "y": 0.660147,
+            "width": 0.078907,
+            "height": 0.136919
+          }
+        },
+        {
+          "id": "bm2000_bottom_round_right",
+          "hangboard_id": "beastmaker-2000",
+          "name": "Dolny okrągły prawy",
+          "type": "POCKET",
+          "depth_mm": null,
+          "position": {
+            "x": 0.771624,
+            "y": 0.660147,
+            "width": 0.042489,
+            "height": 0.134474
+          }
+        },
+        {
+          "id": "bm2000_bottom_outer_right",
+          "hangboard_id": "beastmaker-2000",
+          "name": "Dolny skrajny prawy",
+          "type": null,
+          "depth_mm": null,
+          "position": {
+            "x": 0.822458,
+            "y": 0.660147,
+            "width": 0.137329,
+            "height": 0.136919
+          }
+        }
+      ]
+    }
+  ]
+}

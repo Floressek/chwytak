@@ -13,7 +13,7 @@ from pydantic import SecretStr, ValidationError
 from app.core.config import Settings
 from app.domain.media import MediaAsset, MediaType
 from app.infra.cloudflare.r2 import R2Store
-from app.services.media import StorageUnavailable
+from app.services.errors import StorageUnavailable
 
 
 @pytest.fixture
