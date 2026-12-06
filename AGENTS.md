@@ -36,6 +36,8 @@ backend/app/core/       config (pydantic-settings) and logging; imports nothing 
 backend/migrations/     Alembic (async); URL always from DATABASE_URL
 backend/tests/unit/     no database, no network
 backend/tests/integration/  real PostgreSQL via DATABASE_URL
+admin/panel/            Streamlit UI + HTTP client; no DB/R2 access
+admin/tests/            no network: unit tests and Streamlit AppTest
 ```
 
 Dependencies point inward: `api -> services -> domain`. `infra` implements what the services need.
@@ -54,8 +56,8 @@ uv run coverage report --include='app/domain/*' --fail-under=90
 uv run pytest tests/integration   # needs a running Postgres (docker compose up -d db)
 ```
 
-From the repository root, `make check` runs the same lint and unit-test gates (`make` lists every
-target). `make boot` builds and starts the local API and PostgreSQL through Compose, applies
+From the repository root, `make check` runs lint and unit-test gates for the backend and panel (`make` lists every
+target). `make boot` builds and starts the local panel, API and PostgreSQL through Compose, applies
 migrations, and waits for health. It needs Docker Compose >= 2.24.0, but no host Python or uv.
 `make dev` runs the API on the host with reload and uses only PostgreSQL from Compose.
 `make down` stops containers and keeps the database volume. Keep `Makefile` recipes limited
@@ -122,6 +124,10 @@ say so.
   End earlier reads with `rollback()`, do the I/O, then lock and write in a short transaction.
 - Uploads write the object to R2 first and the database row after it. On a confirmed database
   rejection, delete the object. Never leave a database reference to a missing object.
+- Deletes go the other way: commit the row deletion first, then remove the R2 objects. A failed
+  removal is logged and leaves an unreferenced object. Never cascade a delete into another user's
+  data; referenced resources return `409` (`ResourceInUse`). Only an owner deleting a private
+  workout also deletes their own executions and recordings of it.
 
 ## Security
 
@@ -149,3 +155,21 @@ say so.
 - Keep `README.md` (English) and this file up to date whenever setup, commands or conventions change.
 - Keep diagram sources in `docs/diagrams/`. Render `.dot` files with `scripts/render-diagrams.sh`
   and commit the generated SVGs next to their sources.
+
+## Administrator panel
+
+- The panel is an independent uv project in `admin/`, using only `/api/v1/admin` over HTTP.
+  Never import backend repositories, open a database connection, or provide R2 keys to the panel.
+- Configuration comes from `panel.config.Settings`. Start with `python -m panel.launch`; it
+  creates Streamlit's OIDC secrets file in a private temporary directory and removes it on exit.
+- Google OIDC uses the separate panel Web client. Keep tokens out of widgets, logs, URLs and
+  downloads. Never add a development-login bypass; authorization is checked by the API on each rerun.
+- Panel access comes only from the backend `ADMIN_EMAIL` allowlist (at most two verified Google
+  emails), loaded at startup. Database roles never bypass it; list changes require an API restart.
+- Drafts are session-local. Published board/workout edits always create versions; restoring a
+  workout changes the active selection. Whole boards and shared workouts can be hard-deleted only
+  while unreferenced. Private-user data remains outside the panel's scope.
+- Run `uv sync --locked`, `uv run ruff check .`, `uv run ruff format --check .`, `uv run mypy`, and
+  `uv run pytest --cov=panel --cov-branch --cov-fail-under=90` from `admin/` before handoff.
+- Tests replace HTTP and do not open sockets. Run browser checks against the separate loopback
+  sandbox documented in `admin/README.md`; its test adapters are never shipped in runtime images.
