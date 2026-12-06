@@ -70,17 +70,30 @@ say so.
   if one is unavoidable, use a specific error code.
 - **All code and config comments are in English.** Markdown docs other than README and AGENTS
   may be in Polish.
-- **Docstrings are short and useful.** Document public functions and methods when their contract,
-  side effects or constraints are not clear from their names and types. Usually one line is enough;
-  never restate the code. Private helpers normally need no docstring. Add `Args:`/`Returns:` only
-  for genuinely non-obvious parameters. Ruff `D` rules use Google convention and require module
-  and class docstrings in `app/` and `migrations/`; self-explanatory functions and methods are exempt.
-  Tests are exempt from docstring rules.
+- **Docstrings are short and add something.** Every public function and method gets a docstring
+  that says more than its name and types: contract, side effects, errors, ordering, locking, or
+  staging without I/O. On a repository `Protocol`, describe the contract the service relies on; on
+  the implementation, describe how it is met. Usually one line is enough; never restate the code.
+  Exceptions: one-line exception handlers, Pydantic validators whose error message says it all, and
+  typing shims for third-party APIs. Private helpers get a docstring when their logic is not
+  obvious. Add `Args:`/`Returns:` only for genuinely non-obvious parameters. Ruff `D` rules use
+  Google convention and require module and class docstrings in `app/` and `migrations/`. Tests are
+  exempt from docstring rules.
 - Put tricky details in a one-line comment next to the line they concern, not in a long docstring.
 - All configuration comes from the environment through `app.core.config.Settings`. Never read
   `os.environ` elsewhere. Secrets are `SecretStr`.
 - New feature routers go under `app/api/` and are included in `app/api/v1.py` (prefix `/api/v1`).
   `/health` stays at the root because Railway probes it.
+- Routers call only service methods, never `service.repository` or `service.media`, and have no
+  `try/except` for use-case errors. All use-case errors are defined in `app/services/errors.py`
+  (not in the service modules), and `app/api/exception_handlers.py` maps them to HTTP responses
+  with fixed messages that never echo request content. Service modules start with their
+  repository `Protocol`s, then the service. Helpers shared by routers (dependencies,
+  `Limit`/`Offset`) live in `app/api/deps.py`.
+- Never use `None` to mean "administrator". Workout operations take an explicit `Scope`: the
+  owner's ID or `Shared.SCOPE`.
+- `async def` functions, dependencies included, must not block. Run synchronous SDK calls (boto3,
+  PyJWKClient) in a worker thread.
 - Prefer the standard library and the packages already in `pyproject.toml`. Don't duplicate helpers.
 
 ## Testing
@@ -103,6 +116,12 @@ say so.
   running against the new schema for a moment. Keep migrations backward compatible (expand first,
   contract later).
 - Enforce invariants in the database too (checks, foreign keys, unique constraints), not only in code.
+  The documented exception is the JSONB `workout_versions.sets` document, validated by the domain
+  model (see `docs/architecture-decisions.md`).
+- Never hold a transaction, row lock or advisory lock across slow external I/O such as R2 uploads.
+  End earlier reads with `rollback()`, do the I/O, then lock and write in a short transaction.
+- Uploads write the object to R2 first and the database row after it. On a confirmed database
+  rejection, delete the object. Never leave a database reference to a missing object.
 
 ## Security
 

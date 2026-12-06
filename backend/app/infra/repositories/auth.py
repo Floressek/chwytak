@@ -80,4 +80,5 @@ class SqlAuthRepository:
         await self._session.execute(delete(RefreshRow).where(RefreshRow.token_digest == digest))
 
     async def commit(self) -> None:
+        """Commit the use case's staged changes; database errors propagate."""
         await self._session.commit()

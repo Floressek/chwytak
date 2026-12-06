@@ -29,15 +29,29 @@ web panel use separate Google OAuth client IDs. See [the mobile contract](mobile
 The media foundation supports private Cloudflare R2 objects, JPEG/PNG/MP4 signature checks,
 actual file-size limits, and short-lived signed GET URLs. Format checks recognize container
 signatures; they do not fully decode or transcode files. Storage calls run outside the event loop.
-Media upload and read endpoints are not implemented. Any future caller must check access before
-requesting a signed URL. There is no standalone public file API.
+Administrator board publications and owner-only execution recordings use these checks. Signed
+read URLs are issued only through their authorized board or execution resource, with `Cache-Control:
+no-store`; there is no standalone public file API. Upload requests are bounded while receiving
+the body, including chunked requests, before the multipart parser can spool an oversized file.
+
+Initial draft hold regions for the user-provided Beastmaker 1000 and 2000 images are in
+[the draft catalog](backend/data/hangboards/catalog.draft.json). Coordinates refer to the full,
+unchanged source images. Types need review; depths are left unset for administrator entry.
+These files are not imported into PostgreSQL or uploaded to R2 automatically.
 
 Media writes use one service-owned commit with automatic flushing. Confirmed constraint or
 data errors trigger rollback and object cleanup; an unknown commit outcome preserves the
 object and is logged.
 
-The catalog, training plans, Flutter app, and Streamlit panel are not implemented yet. The first
-version excludes the timer, live sessions, sharing, and video transcoding; the exact scope is in
+The backend now includes versioned boards and holds, shared and private workout definitions,
+immutable workout versions, restoration of an older active version, execution history, and optional
+MP4 recordings. Definitions are relational PostgreSQL data and require no R2 writes. Shared
+workouts are administered through the panel API; private workouts and all execution history belong
+to their individual users. The mobile contract and endpoint table are in [mobile/README.md](mobile/README.md).
+
+Flutter and the Streamlit panel are not implemented yet. Real Google/R2 credentials still need
+an environment smoke test. The first version excludes the timer, live sessions, sharing,
+and video transcoding; the exact scope is in
 [the architecture decisions](docs/architecture-decisions.md).
 
 ## Local setup
@@ -106,7 +120,10 @@ uv run pytest tests/integration                                   # needs Postgr
 ```
 
 Unit tests use no database and no network. Integration tests check `/health`, refresh-token
-rotation, and authentication constraints against a real PostgreSQL. Apply migrations first with
+rotation, authentication constraints, workout ownership, immutable versions and restoration,
+concurrent version/recording writes, and media compensation against a real PostgreSQL. They also
+check that migrations match ORM metadata. Object storage is replaced in these tests; they never
+contact Google or R2. Apply migrations first with
 `uv run alembic upgrade head`. Integration tests skip when `DATABASE_URL` is not configured.
 
 ## Pipeline
@@ -124,6 +141,10 @@ Set the main branch in SonarQube Cloud to `main` to match the Free plan
 | `sonar` | SonarQube Cloud scan with `coverage.xml` and the Quality Gate | yes |
 | `build` | `docker build` of the backend image, without pushing it | yes |
 | `mobile` | Commented out; enabled once the Flutter project exists | – |
+
+The Sonar scan waits for report processing and the Quality Gate result
+(`sonar.qualitygate.wait=true`, default timeout: 300 seconds). A processing error, failed gate
+or timeout fails CI and prevents deployment.
 
 **CD** (`.github/workflows/deploy.yml`) deploys a push to `main` after its CI run succeeds.
 The only deployment target is the Railway `development` environment. Pull requests do not deploy.

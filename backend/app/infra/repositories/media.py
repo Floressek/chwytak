@@ -10,7 +10,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from app.domain.media import MediaAsset, MediaType
 from app.infra.db import Base
-from app.services.media import MediaWriteRejected
+from app.services.errors import MediaWriteRejected
 
 
 class MediaRow(Base):
@@ -31,6 +31,7 @@ class MediaRow(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
     def to_asset(self) -> MediaAsset:
+        """Map to the domain metadata used by services and the object store."""
         return MediaAsset(
             self.id, self.object_key, MediaType(self.content_type), self.size_bytes, self.created_at
         )
@@ -68,4 +69,5 @@ class SqlMediaRepository:
             raise
 
     async def rollback(self) -> None:
+        """Discard staged changes and return the connection to the pool."""
         await self._session.rollback()

@@ -11,24 +11,14 @@ from uuid import uuid4
 from starlette.concurrency import run_in_threadpool
 
 from app.domain.media import MediaAsset, MediaKind, MediaLink, detect_media_type
+from app.services.errors import (
+    MediaWriteRejected,
+    StorageUnavailable,
+    UnsupportedMedia,
+    UploadTooLarge,
+)
 
 logger = logging.getLogger(__name__)
-
-
-class UploadTooLarge(Exception):
-    """The actual body exceeds an upload or request size limit."""
-
-
-class UnsupportedMedia(Exception):
-    """A file is not a supported format for the requested operation."""
-
-
-class StorageUnavailable(Exception):
-    """The private store could not complete an operation."""
-
-
-class MediaWriteRejected(Exception):
-    """The database rejected the transaction without committing its changes."""
 
 
 class ObjectStore(Protocol):
@@ -37,7 +27,8 @@ class ObjectStore(Protocol):
     async def put(self, asset: MediaAsset, source: BinaryIO) -> None:
         """Save a file positioned at its start."""
 
-    async def delete(self, key: str) -> None: ...
+    async def delete(self, key: str) -> None:
+        """Remove an object; used to clean up after a rejected database write."""
 
     async def sign(self, key: str, ttl: int) -> str:
         """Sign a read URL with a lifetime in seconds."""
@@ -52,10 +43,15 @@ class MediaRepository(Protocol):
     async def commit(self) -> None:
         """Raise MediaWriteRejected for a confirmed database rejection."""
 
-    async def rollback(self) -> None: ...
+    async def rollback(self) -> None:
+        """Discard staged metadata and end the transaction."""
 
 
 def _inspect(source: BinaryIO, kind: MediaKind, limit: int, now: datetime) -> MediaAsset:
+    """Measure the real size and detect the format without trusting client headers.
+
+    Reads at most limit + 1 bytes, so an oversized upload is rejected without reading it all.
+    """
     source.seek(0)
     header = source.read(min(4096, limit + 1))
     size = len(header)

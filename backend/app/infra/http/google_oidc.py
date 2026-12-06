@@ -6,7 +6,7 @@ import jwt
 from jwt.exceptions import PyJWKClientConnectionError, PyJWTError
 from pydantic import BaseModel, Field, ValidationError
 
-from app.services.auth import AuthUnavailable, InvalidCredentials
+from app.services.errors import AuthUnavailable, InvalidCredentials
 
 _KEYS_URL = "https://www.googleapis.com/oauth2/v3/certs"
 _ISSUERS = ("https://accounts.google.com", "accounts.google.com")
@@ -29,6 +29,10 @@ class GoogleOIDCVerifier:
         return await asyncio.to_thread(self._verify, token, audience)
 
     def _verify(self, token: str, audience: str) -> str:
+        """Verify synchronously; may fetch Google's keys, so it runs in a worker thread.
+
+        Key-fetch failures raise AuthUnavailable; any invalid token raises InvalidCredentials.
+        """
         try:
             key = self._keys.get_signing_key_from_jwt(token)
             claims = jwt.decode(

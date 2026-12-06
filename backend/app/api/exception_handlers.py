@@ -4,7 +4,18 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
-from app.services.auth import AdminRequired, AuthUnavailable, InvalidCredentials
+from app.services.errors import (
+    AdminRequired,
+    AuthUnavailable,
+    Conflict,
+    InvalidCredentials,
+    InvalidDefinition,
+    MediaWriteRejected,
+    NotFound,
+    StorageUnavailable,
+    UnsupportedMedia,
+    UploadTooLarge,
+)
 
 
 def install_error_handlers(app: FastAPI) -> None:
@@ -28,6 +39,7 @@ def install_error_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(RequestValidationError)
     async def invalid_request(_: Request, exc: RequestValidationError) -> JSONResponse:
+        """Return locations and messages only; input values may hold credentials."""
         return JSONResponse(
             {
                 "detail": [
@@ -36,3 +48,31 @@ def install_error_handlers(app: FastAPI) -> None:
             },
             status_code=422,
         )
+
+    @app.exception_handler(NotFound)
+    async def not_found(_: Request, __: NotFound) -> JSONResponse:
+        return JSONResponse({"detail": "Resource not found"}, status_code=404)
+
+    @app.exception_handler(Conflict)
+    @app.exception_handler(MediaWriteRejected)
+    async def conflict(_: Request, __: Exception) -> JSONResponse:
+        """Covers concurrent writes and constraints rejected by the database."""
+        return JSONResponse(
+            {"detail": "Write conflicts with the current resource state"}, status_code=409
+        )
+
+    @app.exception_handler(InvalidDefinition)
+    async def invalid_definition(_: Request, exc: InvalidDefinition) -> JSONResponse:
+        return JSONResponse({"detail": exc.detail}, status_code=422)
+
+    @app.exception_handler(StorageUnavailable)
+    async def storage_unavailable(_: Request, __: StorageUnavailable) -> JSONResponse:
+        return JSONResponse({"detail": "Media storage unavailable"}, status_code=503)
+
+    @app.exception_handler(UnsupportedMedia)
+    async def unsupported_media(_: Request, __: UnsupportedMedia) -> JSONResponse:
+        return JSONResponse({"detail": "Unsupported file format"}, status_code=415)
+
+    @app.exception_handler(UploadTooLarge)
+    async def upload_too_large(_: Request, __: UploadTooLarge) -> JSONResponse:
+        return JSONResponse({"detail": "File exceeds the upload limit"}, status_code=413)

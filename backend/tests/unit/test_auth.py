@@ -20,7 +20,7 @@ from app.core.config import Settings
 from app.domain.auth import Role
 from app.infra.http.access_tokens import MobileAccessTokens
 from app.main import create_app
-from app.services.auth import AuthUnavailable
+from app.services.errors import AuthUnavailable
 
 MOBILE = "android-server-client"
 ADMIN = "admin-web-client"

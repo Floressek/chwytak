@@ -10,7 +10,7 @@ from starlette.concurrency import run_in_threadpool
 
 from app.core.config import Settings
 from app.domain.media import MediaAsset
-from app.services.media import StorageUnavailable
+from app.services.errors import StorageUnavailable
 
 
 class S3Client(Protocol):
@@ -36,6 +36,7 @@ class R2Store:
 
     @cached_property
     def _client(self) -> S3Client:
+        """Build the boto3 client on first use; missing credentials raise StorageUnavailable."""
         if self._client_override is not None:
             return self._client_override
         settings = self._settings
@@ -84,6 +85,7 @@ class R2Store:
             raise StorageUnavailable from None
 
     async def delete(self, key: str) -> None:
+        """Remove an object; SDK failures raise StorageUnavailable."""
         await run_in_threadpool(self._delete, key)
 
     def _delete(self, key: str) -> None:
