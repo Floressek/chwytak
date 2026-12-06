@@ -1,0 +1,158 @@
+"""Google sign-in, refresh rotation and admin authorization use cases."""
+
+import logging
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from hashlib import sha256
+from secrets import token_urlsafe
+from typing import Protocol
+from uuid import UUID
+
+from app.domain.auth import RefreshSession, Role, User
+
+logger = logging.getLogger(__name__)
+
+
+class InvalidCredentials(Exception):
+    """A credential is invalid, expired or intended for another client."""
+
+
+class AdminRequired(Exception):
+    """A verified Google identity has not been promoted by an operator."""
+
+
+class AuthUnavailable(Exception):
+    """An authentication provider or configuration is unavailable."""
+
+
+class GoogleVerifier(Protocol):
+    """Validate a Google ID token against a specific client ID."""
+
+    async def subject(self, token: str, audience: str) -> str:
+        """Return only the verified provider subject."""
+
+
+class AccessTokens(Protocol):
+    """Issue and validate credentials for the mobile API only."""
+
+    def issue(self, user_id: UUID, expires_at: datetime) -> str: ...
+
+    def verify(self, token: str, now: datetime) -> UUID:
+        """Return the identity bound to a valid access credential."""
+
+
+class AuthRepository(Protocol):
+    """Persistence operations needed by the authentication use cases."""
+
+    async def ensure_user(self, subject: str) -> User:
+        """Find or register an ordinary user without changing an existing role."""
+
+    async def user_for_subject(self, subject: str) -> User | None:
+        """Look up a role without registering an unknown account."""
+
+    def add_refresh(self, refresh: RefreshSession) -> None:
+        """Stage a digest and absolute expiry without committing."""
+
+    async def rotate_refresh(self, current: str, replacement: str, now: datetime) -> UUID | None:
+        """Atomically consume a still-active digest."""
+
+    async def delete_refresh(self, digest: str) -> None:
+        """Invalidate a refresh session if it exists."""
+
+    async def commit(self) -> None: ...
+
+
+@dataclass(frozen=True, slots=True)
+class MobileTokens:
+    """Only the client receives the unhashed refresh credential."""
+
+    access_token: str
+    refresh_token: str
+    expires_in: int
+
+
+def utc_now() -> datetime:
+    """Default application clock; tests can inject a fixed clock."""
+    return datetime.now(UTC)
+
+
+def _digest(token: str) -> str:
+    return sha256(token.encode()).hexdigest()
+
+
+@dataclass(slots=True)
+class AuthService:
+    """Keep the mobile and admin trust paths separate."""
+
+    repository: AuthRepository
+    google: GoogleVerifier
+    access: AccessTokens
+    mobile_audience: str | None
+    admin_audience: str | None
+    access_ttl: int
+    refresh_ttl: int
+    clock: Callable[[], datetime]
+
+    async def sign_in(self, token: str) -> MobileTokens:
+        """Commit the user and refresh digest before returning any credentials."""
+        subject = await self._google_subject(token, self.mobile_audience)
+        now = self.clock()
+        user = await self.repository.ensure_user(subject)
+        result = self._tokens(user.id, now)
+        self.repository.add_refresh(
+            RefreshSession(
+                user.id, _digest(result.refresh_token), now + timedelta(seconds=self.refresh_ttl)
+            )
+        )
+        await self.repository.commit()
+        logger.info("Mobile session created user_id=%s", user.id)
+        return result
+
+    async def refresh(self, token: str) -> MobileTokens:
+        """Issue a new pair without extending the absolute session expiry."""
+        replacement = token_urlsafe(32)
+        now = self.clock()
+        user_id = await self.repository.rotate_refresh(_digest(token), _digest(replacement), now)
+        if user_id is None:
+            logger.info("Mobile refresh rejected")
+            raise InvalidCredentials
+        result = self._tokens(user_id, now, replacement)
+        await self.repository.commit()
+        logger.info("Mobile session refreshed user_id=%s", user_id)
+        return result
+
+    async def logout(self, token: str) -> None:
+        """Invalidate the current refresh credential; repeated calls are harmless."""
+        await self.repository.delete_refresh(_digest(token))
+        await self.repository.commit()
+        logger.info("Mobile logout completed")
+
+    async def administrator(self, token: str) -> User:
+        """Verify a panel Google credential and read the current role from storage."""
+        subject = await self._google_subject(token, self.admin_audience)
+        user = await self.repository.user_for_subject(subject)
+        if user is None or user.role is not Role.ADMIN:
+            logger.info("Admin access denied")
+            raise AdminRequired
+        logger.debug("Admin access granted user_id=%s", user.id)
+        return user
+
+    def _tokens(self, user_id: UUID, now: datetime, refresh: str | None = None) -> MobileTokens:
+        access = self.access.issue(user_id, now + timedelta(seconds=self.access_ttl))
+        return MobileTokens(access, refresh or token_urlsafe(32), self.access_ttl)
+
+    async def _google_subject(self, token: str, audience: str | None) -> str:
+        if not audience:
+            logger.error("Google authentication is not configured")
+            raise AuthUnavailable
+        try:
+            return await self.google.subject(token, audience)
+        except InvalidCredentials:
+            logger.info("Google ID token rejected")
+            raise
+        except AuthUnavailable as exc:
+            logger.warning(
+                "Google ID token verification unavailable error_type=%s", type(exc).__name__
+            )
+            raise

@@ -1,0 +1,57 @@
+name: Deploy
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: read
+
+# One deploy at a time; never cancel a deploy that is already running.
+concurrency:
+  group: deploy-development
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    # Deploy only after a green CI run triggered by a push to main.
+    # Skipped until the repository variable DEPLOY_ENABLED is set to "true" (Railway ready).
+    if: >-
+      vars.DEPLOY_ENABLED == 'true' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push'
+    runs-on: ubuntu-latest
+    environment: development
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: 22
+      - name: Install Railway CLI
+        run: npm install -g @railway/cli@5.71.0
+      - name: Deploy to Railway
+        # --ci streams build logs and exits 1 on a failed deploy.
+        run: railway up backend --path-as-root --ci --service api --environment development
+        env:
+          RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
+      - name: Smoke test
+        # TODO: add `GET /api/v1/hangboards` without token -> 401 once the
+        # catalog router exists (docs section 8, step 4).
+        run: |
+          for attempt in $(seq 1 10); do
+            code=$(curl -fsS -o /dev/null -w '%{http_code}' "$APP_URL/health" || true)
+            if [ "$code" = "200" ]; then
+              echo "Healthy (attempt $attempt)"
+              exit 0
+            fi
+            echo "Attempt $attempt/10: got '${code}', retrying in 10s"
+            sleep 10
+          done
+          echo "::error::/health did not return 200 after 10 attempts"
+          exit 1
+        env:
+          APP_URL: ${{ secrets.APP_URL }}
