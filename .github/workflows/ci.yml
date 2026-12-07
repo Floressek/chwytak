@@ -94,8 +94,31 @@ jobs:
       - run: uv run alembic upgrade head
       - run: uv run pytest tests/integration
 
+  admin-check:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: admin
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: astral-sh/setup-uv@v10.3.2
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+          cache-dependency-glob: admin/uv.lock
+      - run: uv sync --locked
+      - run: uv run ruff check .
+      - run: uv run ruff format --check .
+      - run: uv run mypy
+      - run: uv run pytest --cov=panel --cov-branch --cov-report=xml --cov-report=term --cov-fail-under=90
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: coverage-admin
+          path: admin/coverage.xml
+          retention-days: 7
+
   sonar:
-    needs: backend-unit
+    needs: [backend-unit, admin-check]
     # Secrets are unavailable to PRs from forks.
     if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
@@ -107,16 +130,22 @@ jobs:
         with:
           name: coverage-backend
           path: backend
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: coverage-admin
+          path: admin
       # coverage.py writes paths relative to backend/ (<source>app</source>); the scanner
       # resolves them from the repo root, so point the source at backend/app.
       - name: Rebase coverage paths onto repo root
-        run: sed -i 's#<source>app</source>#<source>backend/app</source>#' backend/coverage.xml
+        run: |
+          sed -i 's#<source>app</source>#<source>backend/app</source>#' backend/coverage.xml
+          sed -i 's#<source>panel</source>#<source>admin/panel</source>#' admin/coverage.xml
       - uses: SonarSource/sonarqube-scan-action@v8.4.0
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
 
   build:
-    needs: backend-lint
+    needs: [backend-lint, admin-check]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7.0.1
@@ -129,6 +158,16 @@ jobs:
           tags: hangboard-api:ci
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+      - uses: docker/build-push-action@v7.4.0
+        with:
+          context: .
+          file: admin/Dockerfile
+          push: false
+          load: false
+          tags: chwytak-admin:ci
+          cache-from: type=gha,scope=admin
+          cache-to: type=gha,scope=admin,mode=max
 
   # Enable once the Flutter project is added under mobile/.
   # mobile:

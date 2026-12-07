@@ -36,8 +36,11 @@ backend/app/core/       config (pydantic-settings) and logging; imports nothing 
 backend/migrations/     Alembic (async); URL always from DATABASE_URL
 backend/tests/unit/     no database, no network
 backend/tests/integration/  real PostgreSQL via DATABASE_URL
-admin/panel/            Streamlit UI + HTTP client; no DB/R2 access
-admin/tests/            no network: unit tests and Streamlit AppTest
+admin/panel/            Streamlit panel; no DB/R2 access
+admin/panel/views/      one module per section, each exposing page(api, settings)
+admin/panel/drafts/     pure draft validation; imports no Streamlit or httpx
+admin/panel/components/ custom Streamlit components next to their JS
+admin/tests/            no network: unit tests and Streamlit AppTest (shared data in ui.py)
 ```
 
 Dependencies point inward: `api -> services -> domain`. `infra` implements what the services need.
@@ -160,6 +163,8 @@ say so.
 
 - The panel is an independent uv project in `admin/`, using only `/api/v1/admin` over HTTP.
   Never import backend repositories, open a database connection, or provide R2 keys to the panel.
+- Views touch session state only through the keys in `panel.state` and end a successful write
+  with `state.finish()`. HTTP stays in `panel.client`; `panel.drafts` stays free of I/O.
 - Configuration comes from `panel.config.Settings`. Start with `python -m panel.launch`; it
   creates Streamlit's OIDC secrets file in a private temporary directory and removes it on exit.
 - Google OIDC uses the separate panel Web client. Keep tokens out of widgets, logs, URLs and

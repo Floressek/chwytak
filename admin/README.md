@@ -114,6 +114,20 @@ restores its video too.
 explicit confirmation. The API refuses once anyone has performed it. The panel does not expose
 private workouts, histories, user recordings or user-role management.
 
+## Code layout
+
+```
+panel/app.py          entry point: settings, Google sign-in, /admin/me check, section choice
+panel/launch.py       starts Streamlit with a private, generated auth secrets file
+panel/client.py       the only HTTP code: /api/v1/admin calls and signed-media downloads
+panel/config.py       Settings from the environment
+panel/state.py        session-state keys and state.finish() after a successful write
+panel/drafts/         pure draft validation (boards.py, workouts.py), no I/O
+panel/views/          boards.py and workouts.py, each exposing page(api, settings)
+panel/components/     the hold-rectangle canvas (holds.py + holds.js)
+tests/conftest.py     the AppTest fixture with HTTP replaced; data and helpers in tests/ui.py
+```
+
 ## Tests
 
 From the root, `make admin-lint` runs Ruff and strict mypy; `make admin-test` runs unit and Streamlit
