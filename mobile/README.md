@@ -33,7 +33,8 @@ path; the client must obtain a fresh URL after expiry.
 ## REST endpoints
 
 All paths below start with `/api/v1`. Mobile routes require the API access token. Routes under
-`/admin` require the separate Google panel token and a current administrator role.
+`/admin` require the separate Google panel token and a verified email on the backend
+`ADMIN_EMAIL` allowlist; a database role alone grants no panel access.
 
 | Method and path | Behavior |
 | --- | --- |
@@ -43,8 +44,10 @@ All paths below start with `/api/v1`. Mobile routes require the API access token
 | `POST /workouts` | Create a private workout owned by the caller. |
 | `GET /workouts/{id}?version=1` | Exact version; omitting `version` selects the active one. |
 | `POST /workouts/{id}/versions` | Append a private workout version and make it active. |
+| `DELETE /workouts/{id}` | Delete the caller's private workout with every version and the caller's executions and recordings of it; `204`. Warn the user that this history disappears too. |
 | `GET /workouts/{id}/versions` | All immutable versions of an accessible workout. |
 | `PUT /workouts/{id}/active-version/{version}` | Select an existing version of the caller's private workout. |
+| `GET /workouts/{id}/video?version=1` | Signed URL and expiry for a version's instructional video; omitting `version` selects the active one; `404` without a video. |
 | `GET /executions` | Only the caller's history, newest performed time first; `limit` and `offset`. |
 | `POST /executions` | Record an execution of an accessible exact workout version. |
 | `GET /executions/{id}` | Owner-only history entry. |
@@ -53,7 +56,10 @@ All paths below start with `/api/v1`. Mobile routes require the API access token
 | `GET /admin/hangboards` | Same catalog reads, using panel authorization. |
 | `GET /admin/hangboards/{id}?version=1` | Same version selection, using panel authorization. |
 | `POST /admin/hangboards/{id}/versions` | Publish an image and the complete board definition atomically. |
-| `/admin/workouts` and its version paths | Same workout methods as above, exclusively for shared definitions. |
+| `DELETE /admin/hangboards/{id}` | Delete every version, its holds and images; `409` while any workout, including a private one, uses the board. |
+| `/admin/workouts` and its version paths | Same reads, restore and video link as above, exclusively for shared definitions. |
+| `POST /admin/workouts`, `POST /admin/workouts/{id}/versions` | Multipart: `definition` (JSON string), optional `video` (MP4), optional `remove_video`. |
+| `DELETE /admin/workouts/{id}` | Delete a shared workout with every version and video; `409` once anyone recorded an execution. |
 
 A workout create/edit body is the complete definition, not a patch:
 
@@ -87,7 +93,8 @@ A workout create/edit body is the complete definition, not a patch:
 ```
 
 Responses keep these fields at the top level and add `id`, `version`, `active_version`,
-`owner_id` (`null` for shared workouts), and version `created_at`. A set has one or two grips,
+`owner_id` (`null` for shared workouts), version `created_at`, and `has_video`. Only shared
+workout versions can carry an administrator video; read it through the video endpoint. A set has one or two grips,
 at most one per hand; both hands may use the same hold. Finger values are `THUMB`, `INDEX`,
 `MIDDLE`, `RING`, and `LITTLE`, without duplicates; responses always list them from thumb to
 little finger. Every selected hold must belong to the exact board publication. Durations are
@@ -116,7 +123,10 @@ A `422` for a well-formed request has a fixed `detail`: `Hangboard version not f
 `A hold does not belong to the selected hangboard version`, or `Execution time is in the future`.
 Version writes are serialized per workout/board. Existing versions and attached recordings are
 not overwritten; when two recording uploads race, one gets `201` and the other `409`.
-There are no deletion endpoints in this implementation.
+A user may delete only their own private workout, which takes their own history of it along.
+Administrator deletion never cascades into user data: a board or shared workout that is still
+referenced returns `409` with `Resource is still in use`. A previously cached board or
+shared workout that now returns `404` has been deleted.
 
 Apply the new migration with `uv run alembic upgrade head` before calling these endpoints.
 The sample catalog files remain drafts and are not published by migrations or application startup.

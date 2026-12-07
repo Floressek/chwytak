@@ -5,10 +5,19 @@ from datetime import datetime
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Path, Query, Response, UploadFile
+from fastapi import APIRouter, Depends, Form, Path, Query, Response, UploadFile
+from fastapi.exceptions import RequestValidationError
 from pydantic import AwareDatetime, Field
 
-from app.api.deps import Limit, Offset, get_workout_service, require_admin, require_mobile
+from app.api.deps import (
+    DefinitionForm,
+    Limit,
+    Offset,
+    get_workout_service,
+    parse_form,
+    require_admin,
+    require_mobile,
+)
 from app.domain.auth import User
 from app.domain.media import MediaLink
 from app.domain.training import (
@@ -25,13 +34,14 @@ Service = Annotated[WorkoutService, Depends(get_workout_service)]
 
 
 class WorkoutResponse(WorkoutDefinition):
-    """Keep the mobile definition flat while exposing its version and ownership."""
+    """Keep the mobile definition flat while exposing its version, ownership and video flag."""
 
     id: UUID
     version: int
     active_version: int
     owner_id: UUID | None
     created_at: datetime
+    has_video: bool
 
 
 def _response(workout: Workout) -> WorkoutResponse:
@@ -42,6 +52,7 @@ def _response(workout: Workout) -> WorkoutResponse:
         active_version=workout.active_version,
         owner_id=workout.owner_id,
         created_at=workout.created_at,
+        has_video=workout.video_id is not None,
     )
 
 
@@ -54,7 +65,10 @@ async def _shared_actor(user: Annotated[User, Depends(require_admin)]) -> Scope:
 
 
 def workout_router(actor: Callable[..., object]) -> APIRouter:
-    """Mount identical definition operations with a fixed, router-specific authorization policy."""
+    """Mount identical read and restore operations with a router-specific authorization policy.
+
+    Writes differ per channel: mobile sends JSON, the panel sends multipart with an optional video.
+    """
     router = APIRouter(prefix="/workouts", tags=["workouts"], dependencies=[Depends(actor)])
 
     @router.get("")
@@ -67,15 +81,6 @@ def workout_router(actor: Callable[..., object]) -> APIRouter:
         """List active versions, newest first: shared and own on mobile, shared in the panel."""
         return [_response(item) for item in await service.workouts(caller, limit, offset)]
 
-    @router.post("", status_code=201)
-    async def create(
-        definition: WorkoutDefinition,
-        service: Service,
-        caller: Annotated[Scope, Depends(actor)],
-    ) -> WorkoutResponse:
-        """Create version 1: private to the caller on mobile, shared when created in the panel."""
-        return _response(await service.create(definition, caller))
-
     @router.get("/{workout_id}")
     async def workout(
         workout_id: UUID,
@@ -86,15 +91,17 @@ def workout_router(actor: Callable[..., object]) -> APIRouter:
         """Return one version, the active one by default; inaccessible workouts are 404."""
         return _response(await service.workout(workout_id, caller, version))
 
-    @router.post("/{workout_id}/versions", status_code=201)
-    async def edit(
+    @router.get("/{workout_id}/video")
+    async def video(
         workout_id: UUID,
-        definition: WorkoutDefinition,
         service: Service,
         caller: Annotated[Scope, Depends(actor)],
-    ) -> WorkoutResponse:
-        """Save the full definition as a new active version; earlier versions stay unchanged."""
-        return _response(await service.edit(workout_id, definition, caller))
+        response: Response,
+        version: Annotated[int | None, Query(gt=0, le=2_147_483_647)] = None,
+    ) -> MediaLink:
+        """Issue a short-lived signed URL for a version's video, the active one by default."""
+        response.headers["Cache-Control"] = "no-store"
+        return await service.video(workout_id, caller, version)
 
     @router.get("/{workout_id}/versions")
     async def versions(
@@ -118,6 +125,71 @@ def workout_router(actor: Callable[..., object]) -> APIRouter:
 
 router = workout_router(_private_actor)
 admin_router = workout_router(_shared_actor)
+Private = Annotated[Scope, Depends(_private_actor)]
+
+
+@router.post("", status_code=201)
+async def create(
+    definition: WorkoutDefinition, service: Service, caller: Private
+) -> WorkoutResponse:
+    """Create version 1 of a workout private to the caller."""
+    return _response(await service.create(definition, caller))
+
+
+@router.delete("/{workout_id}", status_code=204)
+async def delete(workout_id: UUID, service: Service, caller: Private) -> None:
+    """Delete the caller's private workout together with their executions and recordings of it."""
+    await service.delete(workout_id, caller)
+
+
+@router.post("/{workout_id}/versions", status_code=201)
+async def edit(
+    workout_id: UUID, definition: WorkoutDefinition, service: Service, caller: Private
+) -> WorkoutResponse:
+    """Save the full definition as a new active version; earlier versions stay unchanged."""
+    return _response(await service.edit(workout_id, definition, caller))
+
+
+@admin_router.post("", status_code=201)
+async def create_shared(
+    service: Service, definition: DefinitionForm, video: UploadFile | None = None
+) -> WorkoutResponse:
+    """Create version 1 of a shared workout from a JSON `definition` field and an optional MP4."""
+    parsed = parse_form(WorkoutDefinition, definition)
+    return _response(
+        await service.create(parsed, Shared.SCOPE, None if video is None else video.file)
+    )
+
+
+@admin_router.post("/{workout_id}/versions", status_code=201)
+async def edit_shared(
+    workout_id: UUID,
+    service: Service,
+    definition: DefinitionForm,
+    video: UploadFile | None = None,
+    remove_video: Annotated[bool, Form()] = False,
+) -> WorkoutResponse:
+    """Save a new active version; without `video` it keeps the active version's video.
+
+    `remove_video` saves the version without a video and cannot be combined with `video`.
+    """
+    if video is not None and remove_video:
+        raise RequestValidationError(
+            [{"loc": ("body", "remove_video"), "msg": "Conflicts with video", "type": "conflict"}]
+        )
+    parsed = parse_form(WorkoutDefinition, definition)
+    source = None if video is None else video.file
+    return _response(
+        await service.edit(workout_id, parsed, Shared.SCOPE, source, keep_video=not remove_video)
+    )
+
+
+@admin_router.delete("/{workout_id}", status_code=204)
+async def delete_shared(workout_id: UUID, service: Service) -> None:
+    """Delete a shared workout with every version and video; 409 once anyone performed it."""
+    await service.delete(workout_id, Shared.SCOPE)
+
+
 execution_router = APIRouter(
     prefix="/executions", tags=["history"], dependencies=[Depends(require_mobile)]
 )

@@ -3,13 +3,15 @@
 Training app for hangboard (fingerboard) workouts: pick a board, see the highlighted hold for each
 hand, follow the hang/rest timer, watch exercise videos and train together in a live shared session.
 
-This monorepo holds the Python backend (FastAPI + PostgreSQL) and a placeholder for the Flutter
-Android app. Architecture and decisions: [docs/architecture-decisions.md](docs/architecture-decisions.md).
+This monorepo holds the Python backend (FastAPI + PostgreSQL), the Streamlit administrator panel,
+and a placeholder for the Flutter Android app. Architecture and decisions:
+[docs/architecture-decisions.md](docs/architecture-decisions.md).
 Rules for coding agents and contributors: [AGENTS.md](AGENTS.md).
 
 | Path | Contents |
 | --- | --- |
 | `backend/` | FastAPI API, async SQLAlchemy 2, Alembic migrations, tests, Dockerfile |
+| `admin/` | Streamlit panel: Google sign-in, hold editor, shared workouts and versions |
 | `mobile/` | Placeholder for the Flutter project |
 | `docs/` | Documentation; `docs/diagrams/` holds `.dot` and `.mmd` sources |
 | `scripts/` | Helper scripts |
@@ -49,14 +51,17 @@ MP4 recordings. Definitions are relational PostgreSQL data and require no R2 wri
 workouts are administered through the panel API; private workouts and all execution history belong
 to their individual users. The mobile contract and endpoint table are in [mobile/README.md](mobile/README.md).
 
-Flutter and the Streamlit panel are not implemented yet. Real Google/R2 credentials still need
-an environment smoke test. The first version excludes the timer, live sessions, sharing,
-and video transcoding; the exact scope is in
+The Streamlit administrator panel is implemented in [admin/](admin/README.md). It uses the REST
+API for all persistent operations, with Google OIDC and the backend email allowlist. It edits board regions,
+manual hold depths, per-series hand/finger combinations and immutable workout versions with an
+optional instructional MP4. It also deletes boards and shared workouts that nothing references.
+Flutter is not implemented yet. Real Google/R2 credentials still need an environment smoke test.
+The first version excludes the timer, live sessions, sharing, and video transcoding; the scope is in
 [the architecture decisions](docs/architecture-decisions.md).
 
 ## Local setup
 
-### Docker: API and database
+### Docker: panel, API and database
 
 Requirements: a running Docker engine with Compose **2.24.0 or newer**. GNU Make provides
 shortcuts; the equivalent Docker commands are shown below. Local boot does not need Python or uv
@@ -65,18 +70,20 @@ installed on the host.
 From the repository root:
 
 ```bash
-make boot       # build the backend image, start PostgreSQL, migrate, wait for /health
-make logs       # follow API and database logs
+make boot       # build panel + API, start PostgreSQL, migrate, wait for health
+make logs       # follow panel, API and database logs
 make down       # stop the stack; keep the database volume
 ```
 
-Without Make, use `docker compose up -d --build --wait api`, `docker compose logs -f`, and
-`docker compose down` respectively. Re-run `make boot` after changing backend code or dependencies;
-this uses the production image without source bind mounts or auto-reload.
+Without Make, use `docker compose up -d --build --wait admin`, `docker compose logs -f`, and
+`docker compose down` respectively. Re-run `make boot` after changing code, dependencies or
+environment variables; this uses the production image without source bind mounts or auto-reload.
 
-The API runs at <http://localhost:8000>, Swagger at <http://localhost:8000/docs>, and the healthcheck
-at <http://localhost:8000/health>. PostgreSQL is available on `localhost:5432`. Both ports bind only
-to the local machine. PostgreSQL data stays in the named `pgdata` volume.
+The panel runs at <http://localhost:8501>. Its Google setup and editor workflow are in
+[admin/README.md](admin/README.md). The API runs at <http://localhost:8000>, Swagger at
+<http://localhost:8000/docs>, and the healthcheck at <http://localhost:8000/health>. PostgreSQL is
+available on `localhost:5432`. All three ports bind only to the local machine. PostgreSQL data stays
+in the named `pgdata` volume.
 
 Basic boot works without a `.env` file. Copy `.env.example` to `.env` and fill in the Google, JWT,
 and R2 values to enable those features. `API_PORT` and `POSTGRES_PORT` change the host ports.
@@ -92,7 +99,7 @@ Python 3.14 if needed. Copy `.env.example` to `.env`; `DATABASE_URL` must use `l
 same port as `POSTGRES_PORT`.
 
 ```bash
-make install    # install locked dependencies, including development tools
+make install    # install locked backend dependencies, including development tools
 make dev        # start PostgreSQL, migrate, run the API with auto-reload
 ```
 
@@ -101,8 +108,10 @@ free its host port. Host-side uvicorn uses port 8000; `API_PORT` controls only t
 
 Install pre-commit hooks once with `make hooks`. Use `make lint`, `make test`, or `make check` for
 the quality gates, and `make test-integration` against the migrated local database. Run `make`
-to list every target. `make up` starts just PostgreSQL, and `make migrate` applies migrations with
-host-side uv. On Windows, GNU Make is available from Chocolatey or Scoop (`choco install make`).
+to list every target. `make admin-install` and `make admin-run` run the panel on the host;
+`make admin-lint` and `make admin-test` check its code and Streamlit AppTest flows. `make up` starts
+just PostgreSQL, and `make migrate` applies migrations with host-side uv. On Windows, GNU Make
+is available from Chocolatey or Scoop (`choco install make`).
 
 ## Tests and quality checks
 
@@ -138,8 +147,9 @@ Set the main branch in SonarQube Cloud to `main` to match the Free plan
 | `backend-lint` | `ruff check`, `ruff format --check`, `mypy` | yes |
 | `backend-unit` | pytest + coverage (90% overall and in domain); uploads `coverage.xml` | yes |
 | `backend-integration` | pytest against a Postgres service container | no (`continue-on-error`) |
-| `sonar` | SonarQube Cloud scan with `coverage.xml` and the Quality Gate | yes |
-| `build` | `docker build` of the backend image, without pushing it | yes |
+| `admin-check` | Panel Ruff, mypy, AppTest/unit tests and 90% branch coverage | yes, through build/Sonar dependencies |
+| `sonar` | SonarQube Cloud scan with backend + panel coverage and the Quality Gate | yes |
+| `build` | Build both backend and panel images, without pushing them | yes |
 | `mobile` | Commented out; enabled once the Flutter project exists | – |
 
 The Sonar scan waits for report processing and the Quality Gate result
@@ -187,11 +197,12 @@ from `main`. Add these secrets to that environment:
 | `JWT_SECRET` | Random signing secret of at least 32 bytes for mobile API access tokens. |
 | `GOOGLE_CLIENT_ID` | Server OAuth client ID used by Android Google Sign-In. |
 | `GOOGLE_ADMIN_CLIENT_ID` | Separate web OAuth client ID used by the Streamlit panel. |
+| `ADMIN_EMAIL` | One or two comma-separated Google emails allowed into the panel; empty denies all. Restart the API after changing. |
 | `ACCESS_TOKEN_TTL_SECONDS`, `REFRESH_TOKEN_TTL_SECONDS` | Defaults: 600 and 2592000; refresh rotation preserves the original session expiry. |
 | `R2_ACCOUNT_ID`, `R2_BUCKET` | Cloudflare account ID and private bucket name. |
 | `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | S3 credentials scoped to the private bucket. |
 | `R2_URL_TTL_SECONDS` | Signed read URL lifetime; default 300, range 1–3600 seconds. |
-| `IMAGE_UPLOAD_MAX_BYTES`, `RECORDING_UPLOAD_MAX_BYTES` | Defaults: 10485760 and 104857600 bytes. |
+| `IMAGE_UPLOAD_MAX_BYTES`, `RECORDING_UPLOAD_MAX_BYTES` | Defaults: 10485760 and 104857600 bytes; the MP4 limit covers execution recordings and instructional videos. |
 | `LOG_LEVEL` | Optional, defaults to `INFO` |
 
 Keep the R2 bucket private, with public access disabled. The adapter uses the account endpoint

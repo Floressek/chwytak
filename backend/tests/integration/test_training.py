@@ -13,6 +13,8 @@ from app.api.deps import get_object_store, get_session, require_admin, require_m
 from app.core.config import Settings
 from app.domain.auth import Role, User
 from app.infra.repositories.auth import UserRow
+from app.infra.repositories.catalog import BoardRow, HoldRow
+from app.infra.repositories.media import MediaRow
 from app.infra.repositories.workouts import ExecutionRow, VersionRow, WorkoutRow
 from app.main import create_app
 
@@ -80,6 +82,11 @@ async def publish(client, board_id):
     return response.json()
 
 
+def form(body):
+    """Panel workout writes are multipart: a JSON definition field and an optional video."""
+    return {"definition": json.dumps(body)}
+
+
 def definition(board_id):
     return {
         "name": "Original",
@@ -103,7 +110,7 @@ async def test_public_workout_versions_restore_and_history_survive_edits(api, se
     first = await publish(client, board_id)
     assert first["version"] == 1
     body = definition(board_id)
-    result = await client.post("admin/workouts", json=body)
+    result = await client.post("admin/workouts", data=form(body))
     assert result.status_code == 201, result.text
     workout_id = result.json()["id"]
     current["id"] = other
@@ -126,7 +133,7 @@ async def test_public_workout_versions_restore_and_history_survive_edits(api, se
     ).status_code == 409
     assert (await client.post(f"workouts/{workout_id}/versions", json=body)).status_code == 404
     result = await client.post(
-        f"admin/workouts/{workout_id}/versions", json=body | {"name": "Second"}
+        f"admin/workouts/{workout_id}/versions", data=form(body | {"name": "Second"})
     )
     assert result.status_code == 201, result.text
     assert result.json()["version"] == 2
@@ -134,7 +141,7 @@ async def test_public_workout_versions_restore_and_history_survive_edits(api, se
     assert result.status_code == 200, result.text
     assert result.json()["active_version"] == 1
     result = await client.post(
-        f"admin/workouts/{workout_id}/versions", json=body | {"name": "Third"}
+        f"admin/workouts/{workout_id}/versions", data=form(body | {"name": "Third"})
     )
     assert result.status_code == 201, result.text
     assert result.json()["version"] == 3
@@ -196,11 +203,11 @@ async def test_concurrent_publications_and_edits_allocate_distinct_versions(api)
     board_id = "board-" + uuid4().hex
     boards = await asyncio.gather(publish(client, board_id), publish(client, board_id))
     assert sorted(board["version"] for board in boards) == [1, 2]
-    result = await client.post("admin/workouts", json=definition(board_id))
+    result = await client.post("admin/workouts", data=form(definition(board_id)))
     identity = result.json()["id"]
     results = await asyncio.gather(
         *[
-            client.post(f"admin/workouts/{identity}/versions", json=definition(board_id))
+            client.post(f"admin/workouts/{identity}/versions", data=form(definition(board_id)))
             for _ in range(2)
         ]
     )
@@ -327,3 +334,142 @@ async def test_each_set_keeps_its_own_grips_and_rests(api, sessions):
     result = await client.post("workouts", json=foreign)
     assert result.status_code == 422
     assert result.json() == {"detail": "A hold does not belong to the selected hangboard version"}
+
+
+async def test_used_board_and_performed_workout_cannot_be_deleted(api, sessions):
+    client, store, current, _owner, other = api
+    board_id = "board-" + uuid4().hex
+    await publish(client, board_id)
+    shared = (await client.post("admin/workouts", data=form(definition(board_id)))).json()
+    current["id"] = other
+    private = await client.post("workouts", json=definition(board_id))
+    assert private.status_code == 201, private.text
+    performed = await client.post(
+        "executions",
+        json={
+            "workout_id": shared["id"],
+            "workout_version": 1,
+            "performed_at": datetime.now(UTC).isoformat(),
+        },
+    )
+    assert performed.status_code == 201, performed.text
+    # Both a shared and another user's private workout keep the board in use.
+    result = await client.delete(f"admin/hangboards/{board_id}")
+    assert result.status_code == 409
+    assert result.json() == {"detail": "Resource is still in use"}
+    assert (await client.delete(f"admin/workouts/{shared['id']}")).status_code == 409
+    async with sessions() as session:
+        assert await session.get(WorkoutRow, UUID(shared["id"])) is not None
+        assert (
+            await session.scalars(select(HoldRow).where(HoldRow.hangboard_id == board_id))
+        ).first() is not None
+    store.delete.assert_not_awaited()
+
+
+async def test_unused_board_and_workout_are_deleted_with_their_objects(api, sessions):
+    client, store, _current, _owner, _other = api
+    board_id = "board-" + uuid4().hex
+    await publish(client, board_id)
+    await publish(client, board_id)
+    created = await client.post(
+        "admin/workouts", data=form(definition(board_id)), files={"video": ("clip.mp4", MP4)}
+    )
+    assert created.status_code == 201, created.text
+    workout_id = created.json()["id"]
+    async with sessions() as session:
+        video_id = (
+            await session.scalars(
+                select(VersionRow.video_id).where(VersionRow.workout_id == UUID(workout_id))
+            )
+        ).one()
+        image_keys = set(
+            await session.scalars(
+                select(MediaRow.object_key)
+                .join(BoardRow, BoardRow.image_id == MediaRow.id)
+                .where(BoardRow.id == board_id)
+            )
+        )
+        video_key = (await session.get(MediaRow, video_id)).object_key
+    assert len(image_keys) == 2
+    assert (await client.delete(f"admin/workouts/{workout_id}")).status_code == 204
+    assert (await client.delete(f"admin/hangboards/{board_id}")).status_code == 204
+    assert (await client.delete(f"admin/hangboards/{board_id}")).status_code == 404
+    async with sessions() as session:
+        assert await session.get(WorkoutRow, UUID(workout_id)) is None
+        assert await session.get(MediaRow, video_id) is None
+        for model, column in ((BoardRow, BoardRow.id), (HoldRow, HoldRow.hangboard_id)):
+            assert (await session.scalars(select(model).where(column == board_id))).first() is None
+    removed = {item.args[0] for item in store.delete.await_args_list}
+    assert removed == image_keys | {video_key}
+
+
+async def test_versions_keep_replace_or_remove_the_video(api, sessions):
+    client, _store, current, _owner, other = api
+    board_id = "board-" + uuid4().hex
+    await publish(client, board_id)
+    created = await client.post(
+        "admin/workouts", data=form(definition(board_id)), files={"video": ("clip.mp4", MP4)}
+    )
+    workout_id = created.json()["id"]
+    path = f"admin/workouts/{workout_id}/versions"
+    kept = await client.post(path, data=form(definition(board_id)))
+    removed = await client.post(path, data=form(definition(board_id)) | {"remove_video": "true"})
+    replaced = await client.post(
+        path, data=form(definition(board_id)), files={"video": ("other.mp4", MP4)}
+    )
+    assert [r.json()["has_video"] for r in (created, kept, removed, replaced)] == [
+        True,
+        True,
+        False,
+        True,
+    ]
+    async with sessions() as session:
+        videos = list(
+            await session.scalars(
+                select(VersionRow.video_id)
+                .where(VersionRow.workout_id == UUID(workout_id))
+                .order_by(VersionRow.version)
+            )
+        )
+        content_type = (await session.get(MediaRow, videos[3])).content_type
+    assert videos[0] == videos[1] and videos[2] is None and videos[3] not in (None, videos[0])
+    assert content_type == "video/mp4"
+    current["id"] = other
+    link = await client.get(f"workouts/{workout_id}/video?version=1")
+    assert link.status_code == 200, link.text
+    assert link.json()["url"] == "https://private.example/link"
+    assert (await client.get(f"workouts/{workout_id}/video?version=3")).status_code == 404
+
+
+async def test_owner_deletes_a_performed_private_workout_with_their_history(api, sessions):
+    client, store, current, _owner, other = api
+    board_id = "board-" + uuid4().hex
+    await publish(client, board_id)
+    current["id"] = other
+    workout_id = (await client.post("workouts", json=definition(board_id))).json()["id"]
+    execution_id = (
+        await client.post(
+            "executions",
+            json={
+                "workout_id": workout_id,
+                "workout_version": 1,
+                "performed_at": datetime.now(UTC).isoformat(),
+            },
+        )
+    ).json()["id"]
+    uploaded = await client.post(
+        f"executions/{execution_id}/recording", files={"file": ("movie.mp4", MP4)}
+    )
+    assert uploaded.status_code == 201, uploaded.text
+    recording_key = store.put.await_args.args[0].object_key
+    current["id"] = _owner
+    assert (await client.delete(f"workouts/{workout_id}")).status_code == 404
+    current["id"] = other
+    assert (await client.delete(f"workouts/{workout_id}")).status_code == 204
+    async with sessions() as session:
+        assert await session.get(WorkoutRow, UUID(workout_id)) is None
+        assert await session.get(ExecutionRow, UUID(execution_id)) is None
+        assert await session.get(MediaRow, UUID(uploaded.json()["id"])) is None
+    store.delete.assert_awaited_once_with(recording_key)
+    # The board is no longer in use once the private workout is gone.
+    assert (await client.delete(f"admin/hangboards/{board_id}")).status_code == 204

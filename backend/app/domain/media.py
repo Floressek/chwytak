@@ -11,6 +11,7 @@ class MediaKind(StrEnum):
 
     IMAGE = "image"
     RECORDING = "recording"
+    VIDEO = "video"  # administrator instructional MP4 attached to a workout version
 
 
 class MediaType(StrEnum):

@@ -2,7 +2,7 @@
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import BinaryIO, Protocol
@@ -82,6 +82,7 @@ class MediaService:
         self, kind: MediaKind, source: BinaryIO, attach: Callable[[MediaAsset], Awaitable[None]]
     ) -> MediaAsset:
         """Run attach in the metadata transaction; remove the object on confirmed rollback."""
+        # Instructional videos are MP4 files too and share the recording limit.
         limit = self.image_limit if kind is MediaKind.IMAGE else self.recording_limit
         try:
             asset = await run_in_threadpool(_inspect, source, kind, limit, self.clock())
@@ -128,6 +129,19 @@ class MediaService:
             )
         else:
             logger.info("Unreferenced media removed id=%s", asset.id)
+
+    async def remove(self, keys: Sequence[str]) -> None:
+        """Delete objects whose metadata deletion is already committed.
+
+        A failure is logged and leaves an unreferenced object, never a reference to a missing one.
+        """
+        for key in keys:
+            try:
+                await self.store.delete(key)
+            except Exception as exc:
+                logger.error("Media removal failed key=%s error_type=%s", key, type(exc).__name__)
+            else:
+                logger.info("Media removed key=%s", key)
 
     async def read_link(self, asset: MediaAsset) -> MediaLink:
         """Issue a bearer URL only after the caller has checked access."""

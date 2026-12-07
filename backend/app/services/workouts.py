@@ -52,6 +52,19 @@ class WorkoutRepository(Protocol):
     async def activate(self, workout_id: UUID, version: int) -> None:
         """Point the workout at an existing version within the current transaction."""
 
+    async def delete_workout(
+        self, workout_id: UUID, history_owner: UUID | None = None
+    ) -> list[str]:
+        """Delete the identity, every version and their media rows in the current transaction.
+
+        With history_owner, that user's executions of the workout and their recordings are
+        deleted first. Returns the object keys of all deleted media. Raises ResourceInUse when
+        any other execution references one of the versions.
+        """
+
+    async def video(self, workout: Workout) -> MediaAsset:
+        """Metadata of the version's video; the service checks one is attached."""
+
     async def commit(self) -> None:
         """Commit staged changes; raise MediaWriteRejected if the database rejects them."""
 
@@ -105,8 +118,13 @@ class WorkoutService:
             raise NotFound
         return workout
 
-    async def create(self, definition: WorkoutDefinition, scope: Scope) -> Workout:
-        """Validate against the board version and commit version 1 owned by the scope."""
+    async def create(
+        self, definition: WorkoutDefinition, scope: Scope, video: BinaryIO | None = None
+    ) -> Workout:
+        """Validate against the board version and commit version 1 owned by the scope.
+
+        An optional video is uploaded before the version is written; see MediaService.save.
+        """
         await self._validate(definition)
         workout = Workout(
             id=uuid4(),
@@ -116,29 +134,97 @@ class WorkoutService:
             definition=definition,
             created_at=self.clock(),
         )
-        self.repository.add_workout(workout)
-        await self.repository.commit()
+        if video is None:
+            self.repository.add_workout(workout)
+            await self.repository.commit()
+        else:
+            # End the validation read so no connection is held during the upload.
+            await self.repository.rollback()
+
+            async def attach(asset: MediaAsset) -> None:
+                nonlocal workout
+                workout = workout.model_copy(update={"video_id": asset.id})
+                self.repository.add_workout(workout)
+
+            await self.media.save(MediaKind.VIDEO, video, attach)
         logger.info("Workout created workout_id=%s shared=%s", workout.id, workout.owner_id is None)
         return workout
 
-    async def edit(self, workout_id: UUID, definition: WorkoutDefinition, scope: Scope) -> Workout:
-        """Commit the definition as version max+1 and activate it."""
+    async def edit(
+        self,
+        workout_id: UUID,
+        definition: WorkoutDefinition,
+        scope: Scope,
+        video: BinaryIO | None = None,
+        *,
+        keep_video: bool = True,
+    ) -> Workout:
+        """Commit the definition as version max+1 and activate it.
+
+        Without a new video the version keeps the active version's video, unless keep_video is
+        False. A new video is uploaded first; the identity is then locked again for the write.
+        """
         previous = await self.workout(workout_id, scope, write=True)
         await self._validate(definition)
+        if video is None:
+            video_id = previous.video_id if keep_video else None
+            workout = await self._stage_version(workout_id, definition, previous.owner_id, video_id)
+            await self.repository.commit()
+        else:
+            # Release the row lock and connection during the upload; attach locks again.
+            await self.repository.rollback()
+            staged: list[Workout] = []
+
+            async def attach(asset: MediaAsset) -> None:
+                current = await self.workout(workout_id, scope, write=True)
+                staged.append(
+                    await self._stage_version(workout_id, definition, current.owner_id, asset.id)
+                )
+
+            await self.media.save(MediaKind.VIDEO, video, attach)
+            workout = staged[0]
+        logger.info("Workout version created workout_id=%s version=%s", workout_id, workout.version)
+        return workout
+
+    async def _stage_version(
+        self,
+        workout_id: UUID,
+        definition: WorkoutDefinition,
+        owner_id: UUID | None,
+        video_id: UUID | None,
+    ) -> Workout:
         version = await self.repository.next_version(workout_id)
         workout = Workout(
             id=workout_id,
             version=version,
             active_version=version,
-            owner_id=previous.owner_id,
+            owner_id=owner_id,
             definition=definition,
             created_at=self.clock(),
+            video_id=video_id,
         )
         self.repository.add_workout(workout)
         await self.repository.activate(workout_id, version)
-        await self.repository.commit()
-        logger.info("Workout version created workout_id=%s version=%s", workout_id, version)
         return workout
+
+    async def video(self, workout_id: UUID, scope: Scope, version: int | None = None) -> MediaLink:
+        """A fresh signed URL for a readable version's video; NotFound when it has none."""
+        workout = await self.workout(workout_id, scope, version)
+        if workout.video_id is None:
+            raise NotFound
+        return await self.media.read_link(await self.repository.video(workout))
+
+    async def delete(self, workout_id: UUID, scope: Scope) -> None:
+        """Delete the workout with every version in one commit, then remove its media.
+
+        A private workout takes its owner's executions and recordings with it. A shared workout
+        raises ResourceInUse once anyone has performed it, so other users' history is never lost.
+        """
+        workout = await self.workout(workout_id, scope, write=True)
+        keys = await self.repository.delete_workout(workout_id, workout.owner_id)
+        await self.repository.commit()
+        logger.info("Workout deleted workout_id=%s shared=%s", workout_id, workout.owner_id is None)
+        await self.media.remove(keys)
 
     async def versions(self, workout_id: UUID, scope: Scope) -> list[Workout]:
         """All versions of a workout readable in the scope."""

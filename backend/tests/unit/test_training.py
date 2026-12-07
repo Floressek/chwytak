@@ -1,7 +1,8 @@
+import json
 from datetime import UTC, datetime, timedelta
 from io import BytesIO
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, call
 from uuid import uuid4
 
 import pytest
@@ -39,6 +40,7 @@ from app.services.errors import (
     FutureExecution,
     MediaWriteRejected,
     NotFound,
+    ResourceInUse,
     StorageUnavailable,
     UnknownBoardVersion,
 )
@@ -76,6 +78,7 @@ DEFINITION_DATA = {
     "sets": [SET],
 }
 DEFINITION = WorkoutDefinition.model_validate(DEFINITION_DATA)
+FORM = {"definition": json.dumps(DEFINITION_DATA)}
 BOARD = Board(
     id="board",
     version=1,
@@ -124,6 +127,8 @@ def setup():
         "execution",
         "attach_recording",
         "recording",
+        "delete_workout",
+        "video",
     ):
         setattr(repository, name, AsyncMock())
     catalog = Mock(
@@ -132,12 +137,16 @@ def setup():
         images=AsyncMock(return_value={ASSET.id: ASSET}),
         lock_board=AsyncMock(),
         rollback=AsyncMock(),
+        commit=AsyncMock(),
+        delete_board=AsyncMock(return_value=["image/example"]),
     )
     repository.workout.return_value = workout()
     repository.execution.return_value = execution()
     repository.next_version.return_value = 4
     repository.recording.return_value = ASSET
     repository.attach_recording.return_value = True
+    repository.delete_workout.return_value = []
+    repository.video.return_value = ASSET
     repository.list_workouts.return_value = [repository.workout.return_value]
     repository.versions.return_value = [repository.workout.return_value]
     repository.list_executions.return_value = [repository.execution.return_value]
@@ -316,7 +325,7 @@ def test_mobile_workout_routes_create_private_versions_and_history(setup):
 
 def test_admin_can_create_shared_workouts_but_not_access_private_definitions(setup):
     a = setup
-    assert a.client.post("/api/v1/admin/workouts", json=DEFINITION_DATA).status_code == 201
+    assert a.client.post("/api/v1/admin/workouts", data=FORM).status_code == 201
     assert a.repository.add_workout.call_args.args[0].owner_id is None
     identity = a.repository.workout.return_value.id
     assert a.client.get(f"/api/v1/admin/workouts/{identity}").status_code == 404
@@ -326,7 +335,6 @@ def test_admin_can_create_shared_workouts_but_not_access_private_definitions(set
 
 
 def test_catalog_issues_expiring_urls_and_publishes_next_version(setup):
-    import json
 
     a = setup
     for prefix in ("/api/v1", "/api/v1/admin"):
@@ -374,8 +382,6 @@ def test_upload_and_read_link_are_bound_to_execution(setup):
 
 @pytest.mark.parametrize("content,status", [(b"invalid", 415), (PNG * 100, 413)])
 def test_http_uploads_enforce_actual_type_and_size(setup, content, status):
-    import json
-
     response = setup.client.post(
         "/api/v1/admin/hangboards/board/versions",
         data={"definition": json.dumps(BOARD_DATA)},
@@ -478,7 +484,15 @@ def test_real_service_dependencies_share_one_session_without_storage_network(set
 
 
 @pytest.mark.parametrize("chunked", [False, True])
-def test_oversized_multipart_body_is_rejected_before_service_upload(setup, chunked):
+@pytest.mark.parametrize(
+    "path",
+    [
+        f"/api/v1/executions/{uuid4()}/recording",
+        "/api/v1/admin/workouts",
+        f"/api/v1/admin/workouts/{uuid4()}/versions",
+    ],
+)
+def test_oversized_multipart_body_is_rejected_before_service_upload(setup, chunked, path):
     # Chunked input must be capped even without a Content-Length header.
     a = setup
     data = (
@@ -489,7 +503,7 @@ def test_oversized_multipart_body_is_rejected_before_service_upload(setup, chunk
     a.app.state.settings.recording_upload_max_bytes = 1024
     content = iter([data[:100], data[100:]]) if chunked else data
     response = a.client.post(
-        f"/api/v1/executions/{uuid4()}/recording",
+        path,
         content=content,
         headers={"Content-Type": "multipart/form-data; boundary=boundary"},
     )
@@ -597,3 +611,132 @@ def test_workout_response_is_flat_with_grips_inside_each_set(setup):
     assert body["sets"][0]["grips"][0]["fingers"] == ["MIDDLE", "RING"]
     assert body["sets"][0]["rest_after_set_seconds"] == 180
     assert {"id", "version", "active_version", "owner_id", "created_at"} <= body.keys()
+
+
+async def test_board_delete_commits_rows_before_removing_images(setup):
+    a = setup
+    order = Mock()
+    a.catalog.delete_board.return_value = ["image/1", "image/2"]
+    a.catalog.commit.side_effect = lambda: order("commit")
+    a.store.delete.side_effect = lambda key: order(key)
+    await a.catalog_service.delete("board")
+    a.catalog.lock_board.assert_awaited_once_with("board")
+    assert order.call_args_list == [call("commit"), call("image/1"), call("image/2")]
+
+
+async def test_unknown_or_used_board_is_not_deleted(setup):
+    a = setup
+    a.catalog.delete_board.return_value = []
+    with pytest.raises(NotFound):
+        await a.catalog_service.delete("missing")
+    a.catalog.delete_board.side_effect = ResourceInUse
+    with pytest.raises(ResourceInUse):
+        await a.catalog_service.delete("board")
+    a.catalog.commit.assert_not_awaited()
+    a.store.delete.assert_not_awaited()
+
+
+async def test_failed_object_removal_after_commit_is_logged_not_raised(setup, caplog):
+    a = setup
+    a.store.delete.side_effect = StorageUnavailable
+    await a.catalog_service.delete("board")
+    assert "Media removal failed key=image/example error_type=StorageUnavailable" in caplog.text
+
+
+async def test_workout_delete_commits_before_removing_its_videos(setup):
+    a = setup
+    order = Mock()
+    a.repository.workout.return_value = workout(None)
+    a.repository.delete_workout.return_value = ["video/1"]
+    a.repository.commit.side_effect = lambda: order("commit")
+    a.store.delete.side_effect = lambda key: order(key)
+    await a.service.delete(a.repository.workout.return_value.id, Shared.SCOPE)
+    assert a.repository.workout.await_args.kwargs["lock"] is True
+    assert order.call_args_list == [call("commit"), call("video/1")]
+
+
+def test_admin_delete_routes_return_204_or_409_while_in_use(setup):
+    a = setup
+    a.repository.workout.return_value = workout(None)
+    identity = a.repository.workout.return_value.id
+    assert a.client.delete("/api/v1/admin/hangboards/board").status_code == 204
+    assert a.client.delete(f"/api/v1/admin/workouts/{identity}").status_code == 204
+    a.repository.delete_workout.assert_awaited_once_with(identity, None)
+    a.catalog.delete_board.side_effect = ResourceInUse
+    a.repository.delete_workout.side_effect = ResourceInUse
+    for path in ("/api/v1/admin/hangboards/board", f"/api/v1/admin/workouts/{identity}"):
+        result = a.client.delete(path)
+        assert result.status_code == 409
+        assert result.json() == {"detail": "Resource is still in use"}
+
+
+def test_only_the_owner_deletes_a_private_workout_with_their_own_history(setup):
+    a = setup
+    identity = a.repository.workout.return_value.id
+    assert a.client.delete(f"/api/v1/admin/workouts/{identity}").status_code == 404
+    a.repository.workout.return_value = workout(OTHER)
+    assert a.client.delete(f"/api/v1/workouts/{identity}").status_code == 404
+    a.repository.workout.return_value = workout(None)
+    assert a.client.delete(f"/api/v1/workouts/{identity}").status_code == 404
+    a.repository.delete_workout.assert_not_awaited()
+    a.repository.workout.return_value = workout(USER)
+    assert a.client.delete(f"/api/v1/workouts/{identity}").status_code == 204
+    a.repository.delete_workout.assert_awaited_once_with(identity, USER)
+    assert a.client.delete("/api/v1/hangboards/board").status_code == 405
+    a.catalog.delete_board.assert_not_awaited()
+
+
+def test_shared_workout_video_is_uploaded_before_its_version_is_committed(setup):
+    a = setup
+    result = a.client.post("/api/v1/admin/workouts", data=FORM, files={"video": ("clip.mp4", MP4)})
+    assert result.status_code == 201, result.text
+    assert result.json()["has_video"] is True
+    staged = a.repository.add_workout.call_args.args[0]
+    asset = a.store.put.await_args.args[0]
+    assert staged.video_id == asset.id
+    assert asset.object_key.startswith("video/")
+    a.repository.rollback.assert_awaited()
+    a.media_repository.commit.assert_awaited_once()
+    a.repository.commit.assert_not_awaited()
+
+
+def test_new_versions_keep_replace_or_remove_the_active_video(setup):
+    a = setup
+    kept = uuid4()
+    a.repository.workout.return_value = workout(None).model_copy(update={"video_id": kept})
+    path = f"/api/v1/admin/workouts/{a.repository.workout.return_value.id}/versions"
+    assert a.client.post(path, data=FORM).json()["has_video"] is True
+    assert a.repository.add_workout.call_args.args[0].video_id == kept
+    assert a.client.post(path, data=FORM | {"remove_video": "true"}).json()["has_video"] is False
+    assert a.repository.add_workout.call_args.args[0].video_id is None
+    result = a.client.post(path, data=FORM, files={"video": ("clip.mp4", MP4)})
+    assert result.status_code == 201, result.text
+    assert a.repository.add_workout.call_args.args[0].video_id not in (None, kept)
+    # The identity is locked again inside the upload transaction.
+    assert a.repository.workout.await_args.kwargs["lock"] is True
+    both = a.client.post(
+        path, data=FORM | {"remove_video": "true"}, files={"video": ("clip.mp4", MP4)}
+    )
+    assert both.status_code == 422
+
+
+def test_invalid_shared_workout_form_is_a_sanitized_422(setup):
+    response = setup.client.post(
+        "/api/v1/admin/workouts", data={"definition": '{"name": "secret-input"'}
+    )
+    assert response.status_code == 422
+    assert "secret-input" not in response.text
+    setup.repository.add_workout.assert_not_called()
+
+
+def test_video_link_is_issued_only_for_versions_with_a_video(setup):
+    a = setup
+    a.repository.workout.return_value = workout(None).model_copy(update={"video_id": ASSET.id})
+    identity = a.repository.workout.return_value.id
+    for base in ("/api/v1", "/api/v1/admin"):
+        result = a.client.get(f"{base}/workouts/{identity}/video?version=1")
+        assert result.status_code == 200
+        assert result.headers["cache-control"] == "no-store"
+        assert result.json()["url"] == "https://private.example/signed"
+    a.repository.workout.return_value = workout(None)
+    assert a.client.get(f"/api/v1/workouts/{identity}/video").status_code == 404

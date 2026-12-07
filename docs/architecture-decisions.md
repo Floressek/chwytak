@@ -15,13 +15,22 @@ z adresem e-mail. Token Google z telefonu jest wymieniany na krótko ważny toke
 token odświeżania. Baza zapisuje skrót SHA-256 i bezwzględny termin ważności sesji. Rotacja zużywa
 dotychczasowy skrót atomowo; wylogowanie unieważnia bieżący token odświeżania.
 
-Każde żądanie do `/api/v1/admin` wymaga aktualnego tokenu Google dla panelu i roli `admin`
-w bazie. Token mobilnego API nie jest tam akceptowany. Operator nadaje i odbiera rolę poza REST API
-na podstawie zweryfikowanego `sub`. Przykład dla zarejestrowanego wcześniej konta:
+Każde żądanie do `/api/v1/admin` wymaga aktualnego tokenu Google dla panelu i adresu z listy
+`ADMIN_EMAIL`, wczytanej przy starcie backendu. Zmienna zawiera jeden lub dwa różne adresy,
+oddzielone przecinkiem; brak lub pusta wartość zamyka dostęp do panelu. Błędne adresy, duplikaty
+lub więcej niż dwa wpisy zatrzymują start. Porównanie pomija wielkość liter i białe znaki w konfiguracji,
+bez rozwijania aliasów Gmail. Zmiana listy wymaga restartu backendu; od tego momentu każde żądanie,
+także w istniejącej sesji panelu, stosuje nową listę.
 
-```sql
-UPDATE users SET role = 'admin' WHERE google_subject = '<verified Google sub>';
-```
+Adres pochodzi wyłącznie z podpisanego tokenu Google z `email_verified=true`. Dopuszczamy Gmail
+oraz konta Workspace z `hd`, dla których Google potwierdza bieżącą własność adresu; sama weryfikacja
+zewnętrznego e-maila przy zakładaniu konta Google nie wystarcza. Konto nadal jest wiązane ze stabilnym
+`sub`. Pierwszy dopuszczony login panelu rejestruje brakującą tożsamość bez wcześniejszego logowania
+mobilnego. Odpowiedź panelu ma rolę `admin`, ale nie nadajemy trwałej roli w bazie. Istniejące `users.role`
+pozostaje dla zgodności schematu i nie przyznaje dostępu do panelu. Token mobilnego API nie jest
+akceptowany przez ścieżki admina.
+
+Ta decyzja zastępuje ręczne nadawanie roli SQL-em: jedynym źródłem uprawnień panelu jest `ADMIN_EMAIL`.
 
 ### Katalog, treningi i pliki
 
@@ -48,8 +57,8 @@ stałej kolejności od kciuka do małego palca, więc ta sama kombinacja ma jedn
 Serie wersji są jednym dokumentem JSONB w `workout_versions.sets`. Wersja jest zapisywana raz,
 zawsze czytana w całości i nigdy nie jest zmieniana częściowo. Model domenowy waliduje dokument
 przy zapisie i odczycie, a serwis sprawdza, że każdy `hold_id` należy do wskazanej wersji tablicy.
-Wersje tablicy i ich chwyty są niezmienne i nieusuwalne, więc raz sprawdzone odwołanie nie może
-się zdezaktualizować. Baza pilnuje klucza obcego do wersji tablicy, kształtu dokumentu (tablica
+Wersje tablicy i ich chwyty są niezmienne. Tablicę można usunąć tylko w całości i tylko wtedy,
+gdy nie wskazuje na nią żaden trening, więc raz sprawdzone odwołanie nie może się zdezaktualizować. Baza pilnuje klucza obcego do wersji tablicy, kształtu dokumentu (tablica
 1–100 serii) i aktywnej wersji. Szczegółowych reguł serii i chwytów pilnuje model domenowy, a nie
 baza. To świadomy wyjątek od zasady „reguły także w bazie”. Statystyki po chwytach wymagają
 wtedy zapytań po JSONB.
@@ -67,7 +76,7 @@ wymaga nowej wersji tablicy. Początkowe obszary dla przesłanych zdjęć Beastm
 są danymi szkicowymi w `backend/data/hangboards/catalog.draft.json`, do sprawdzenia w panelu
 przed publikacją. Brak typu lub głębokości w szkicu nie oznacza zera.
 
-Zdjęcia JPEG/PNG i nagrania MP4 przesłane do backendu są zapisywane przez FastAPI w prywatnym R2. W bazie zapisujemy
+Zdjęcia JPEG/PNG, nagrania wykonań i wideo instruktażowe MP4 przesłane do backendu są zapisywane przez FastAPI w prywatnym R2. W bazie zapisujemy
 metadane, nie pliki i nie adresy odczytu. Po sprawdzeniu dostępu API wydaje krótko ważny adres
 odczytu, bez własnej domeny mediów. Pierwsza wersja nie obejmuje timera, sesji na żywo,
 udostępniania treningów ani transkodowania wideo.
@@ -105,8 +114,68 @@ przegrany dostaje 409, a jego obiekt jest usuwany z R2.
 Admin i użytkownik korzystają z tych samych operacji na treningach z jawnym zakresem:
 identyfikator właściciela albo zakres wspólny. Brak wartości (`None`) nie oznacza zakresu admina.
 
-Ten zakres udostępnia tworzenie, odczyt, dopisywanie wersji i przywracanie. Nie obejmuje endpointów
-usuwania ani archiwizacji. Panel Streamlit pozostaje kolejnym sprintem; korzysta wyłącznie z API.
+Ten zakres udostępnia tworzenie, odczyt, dopisywanie wersji, przywracanie i usuwanie (opis niżej).
+Archiwizacji nie ma. Panel Streamlit jest zaimplementowany w `admin/` i korzysta wyłącznie z API.
+
+### Usuwanie definicji
+
+Admin może trwale usunąć (hard delete) całą tablicę albo cały trening publiczny; nie usuwamy
+pojedynczych wersji. Tablicę usuwamy ze wszystkimi wersjami, chwytami i zdjęciami tylko wtedy,
+gdy nie używa jej żaden trening, także prywatny trening użytkownika. Trening publiczny usuwamy
+ze wszystkimi wersjami i wideo tylko wtedy, gdy nikt go nie wykonał. W przeciwnym razie API zwraca
+409 `Resource is still in use`; treningi, historia i nagrania użytkowników nigdy nie są kasowane
+kaskadowo. Pilnują tego nieodroczone klucze obce bez `ON DELETE`, więc blokada działa także
+przy wyścigu z nowym treningiem lub wykonaniem.
+
+Użytkownik może w aplikacji usunąć własny prywatny trening (`DELETE /workouts/{id}`). Usunięcie
+obejmuje wszystkie wersje oraz jego własne wykonania tego treningu i ich nagrania; aplikacja musi
+o tym ostrzec. Wykonania prywatnego treningu może mieć tylko właściciel. Repozytorium mimo to
+kasuje wyłącznie jego wykonania, a każde inne zablokowałby klucz obcy (409). Cudzego ani wspólnego
+treningu tą ścieżką nie da się usunąć (404).
+
+Najpierw zatwierdzamy usunięcie wierszy, a dopiero potem usuwamy obiekty z R2. Błąd usuwania
+obiektu jest logowany i zostawia nieużywany plik, nigdy odwołanie do brakującego pliku.
+
+### Wideo instruktażowe
+
+Admin może dołączyć jedno opcjonalne wideo MP4 do wersji treningu publicznego. Wideo należy do
+wersji: nowe wideo lub jego usunięcie tworzy nową wersję, a przywrócenie starszej wersji przywraca
+też jej wideo. Zapis wersji w panelu to jedno żądanie multipart: `definition` (JSON), opcjonalne
+`video` i opcjonalne `remove_video`. Bez nowego pliku nowa wersja zachowuje wideo aktywnej wersji.
+Plik trafia najpierw do R2, a wersja do bazy w krótkiej transakcji, tak jak zdjęcie tablicy.
+Limit rozmiaru jest wspólny z nagraniami wykonań (`RECORDING_UPLOAD_MAX_BYTES`).
+
+`workout_versions.video_id` ma klucz obcy do `media_assets`. Wersje jednego treningu mogą dzielić
+plik, inne treningi nigdy. Odpowiedź treningu ma pole `has_video`, a krótko ważny adres zwraca
+`GET /workouts/{id}/video?version=N`. Endpointy mobilne dla prywatnych treningów nadal przyjmują
+JSON i nie obsługują wideo.
+
+### Panel administratora
+
+Panel jest osobnym projektem uv i obrazem, bez zależności od implementacji backendu. Korzysta
+z `/api/v1/admin`, nigdy bezpośrednio z PostgreSQL lub R2. Streamlit obsługuje OIDC (stan i nonce)
+z osobnym klientem Google Web; panel przekazuje ID token wyłącznie w serwerowych wywołaniach API.
+Sprawdzenie `/admin/me` następuje przy każdym przebiegu, a backend ponownie sprawdza listę e-maili na
+każdym żądaniu. Wygasły token wymaga ponownego logowania. Nie ma obejścia autoryzacji do developmentu.
+
+Konfiguracja pochodzi z `panel.config.Settings`. Launcher tworzy wymagany przez Streamlit plik
+auth w prywatnym katalogu tymczasowym; sekrety nie trafiają do repozytorium ani argumentów procesu.
+Panel otrzymuje wyłącznie własne zmienne, bez kluczy bazy, R2 i JWT dla aplikacji mobilnej.
+
+Prostokąty rysujemy, przesuwamy i skalujemy na zdjęciu; pola liczbowe pozwalają poprawić pozycję.
+Głębokość pozostaje ręcznym, opcjonalnym polem. Szkice Beastmakerów są wczytywane lokalnie i
+wymagają przeglądu przed publikacją. Szkic należy do sesji; eksport JSON pozwala zachować go
+po odświeżeniu lub restarcie. Zdjęcie i definicja są publikowane razem. Panel nie zmienia zdjęć.
+
+Trening publiczny wskazuje dokładną wersję tablicy. Każda seria ma własne chwyty i dwa rodzaje
+przerw. Edycja dopisuje wersję, a przywrócenie zmienia aktywną definicję. Prywatne dane użytkowników
+nie są pokazywane w panelu. Panel usuwa tablice i treningi publiczne według reguł z sekcji
+o usuwaniu, po potwierdzeniu nieodwracalności. Pozwala też wgrać, podejrzeć lub usunąć wideo
+w nowej wersji treningu.
+
+Testy UI korzystają ze Streamlit AppTest i podstawionego HTTP, bez sieci. Testy przeglądarkowe
+używają osobnej bazy PostgreSQL i lokalnych adapterów OIDC/R2, dostępnych tylko z loopback;
+adaptery znajdują się w kodzie testów i nie trafiają do obrazów uruchomieniowych.
 
 ### Uruchamianie lokalne i Railway
 
@@ -118,7 +187,7 @@ SonarQube Cloud analizuje `main` i PR-y do `main`, zgodnie z ograniczeniami plan
 CI czeka na przetworzenie raportu i wynik Quality Gate. Błąd, odrzucony gate lub przekroczenie
 limitu oczekiwania kończy CI niepowodzeniem i blokuje wdrożenie.
 
-Lokalny `make boot` buduje obraz backendu i uruchamia API oraz PostgreSQL w Docker Compose.
+Lokalny `make boot` buduje oba obrazy i uruchamia panel, API oraz PostgreSQL w Docker Compose.
 API czeka na gotowość bazy, wykonuje migracje i dopiero potem rozpoczyna obsługę żądań.
 Wolumen bazy pozostaje po `make down`. Alternatywny `make dev` uruchamia backend na hoście
 z automatycznym przeładowaniem, a bazę pozostawia w Compose.
@@ -126,3 +195,10 @@ z automatycznym przeładowaniem, a bazę pozostawia w Compose.
 Railway uruchamia sam obraz backendu; PostgreSQL jest osobną usługą, wskazaną przez `DATABASE_URL`.
 Migracje na Railway wykonuje polecenie pre-deploy, przed przełączeniem ruchu. Lokalnego Compose
 nie używamy jako konfiguracji wdrożenia na Railway.
+
+Panel ma osobny Dockerfile `admin/Dockerfile` z kontekstem katalogu głównego repozytorium.
+Rootowy `.dockerignore` wyklucza sekrety, środowiska Pythona i pliki lokalne z kontekstu budowy.
+CI sprawdza panel w dodatkowym jobie `admin-check`, buduje oba obrazy i analizuje oba raporty
+pokrycia w Sonarze. Dotychczasowe wymagane nazwy jobów pozostają bez zmian. Obecny deploy
+GitHub nadal dotyczy tylko API; osobna usługa panelu na Railway będzie konfigurowana po testach
+lokalnych i przeglądzie. Ten sprint nie wykonuje wdrożenia do Railway.

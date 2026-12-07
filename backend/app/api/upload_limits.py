@@ -21,7 +21,11 @@ class UploadLimitMiddleware:
             return
         if path.startswith("/api/v1/admin/hangboards/") and path.endswith("/versions"):
             file_limit = self.settings.image_upload_max_bytes
-        elif path.startswith("/api/v1/executions/") and path.endswith("/recording"):
+        elif (
+            (path.startswith("/api/v1/executions/") and path.endswith("/recording"))
+            or path == "/api/v1/admin/workouts"
+            or (path.startswith("/api/v1/admin/workouts/") and path.endswith("/versions"))
+        ):
             file_limit = self.settings.recording_upload_max_bytes
         else:
             await self.app(scope, receive, send)

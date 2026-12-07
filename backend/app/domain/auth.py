@@ -7,10 +7,18 @@ from uuid import UUID
 
 
 class Role(StrEnum):
-    """Roles assigned by the operator, never taken from Google claims."""
+    """Application roles; panel access is granted by the configured email allowlist."""
 
     USER = "user"
     ADMIN = "admin"
+
+
+@dataclass(frozen=True, slots=True)
+class GoogleIdentity:
+    """A verified provider subject and an optional email whose ownership Google confirms."""
+
+    subject: str
+    email: str | None
 
 
 @dataclass(frozen=True, slots=True)

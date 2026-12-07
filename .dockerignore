@@ -1,0 +1,21 @@
+# Root context is used only by admin/Dockerfile.
+.git/
+.codex/
+.claude/
+.idea/
+**/.venv/
+**/__pycache__/
+**/*.py[oc]
+**/.env
+**/.env.*
+**/.streamlit/secrets.toml
+**/.pytest_cache/
+**/.mypy_cache/
+**/.ruff_cache/
+**/.coverage*
+**/coverage.xml
+**/htmlcov/
+**/*.log
+backend/tests/
+admin/tests/
+mobile/
