@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 """Settings from environment variables (and optional .env); no config lives in code."""
 
 import re

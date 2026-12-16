@@ -59,5 +59,5 @@ class GoogleOIDCVerifier:
             return GoogleIdentity(identity.sub, email)
         except PyJWKClientConnectionError:
             raise AuthUnavailable from None
-        except PyJWTError, ValidationError, TypeError, ValueError:
+        except (PyJWTError, ValidationError, TypeError, ValueError):
             raise InvalidCredentials from None

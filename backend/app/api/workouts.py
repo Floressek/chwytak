@@ -1,11 +1,13 @@
 """Separate mobile and admin authorization over the same workout operations."""
 
 from collections.abc import Callable
+import hashlib
+import json
 from datetime import datetime
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Form, Path, Query, Response, UploadFile
+from fastapi import APIRouter, Depends, Form, Header, Path, Query, Response, UploadFile
 from fastapi.exceptions import RequestValidationError
 from pydantic import AwareDatetime, Field
 
@@ -31,6 +33,14 @@ from app.domain.training import (
 from app.services.workouts import WorkoutService
 
 Service = Annotated[WorkoutService, Depends(get_workout_service)]
+
+
+def _payload_hash(value: Definition) -> str:
+    """Stable request fingerprint used to reject key reuse with another body."""
+    payload = json.dumps(
+        value.model_dump(mode="json"), sort_keys=True, separators=(",", ":")
+    ).encode("utf-8")
+    return hashlib.sha256(payload).hexdigest()
 
 
 class WorkoutResponse(WorkoutDefinition):
@@ -130,10 +140,18 @@ Private = Annotated[Scope, Depends(_private_actor)]
 
 @router.post("", status_code=201)
 async def create(
-    definition: WorkoutDefinition, service: Service, caller: Private
+    definition: WorkoutDefinition,
+    service: Service,
+    caller: Private,
+    idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key", max_length=128)] = None,
 ) -> WorkoutResponse:
-    """Create version 1 of a workout private to the caller."""
-    return _response(await service.create(definition, caller))
+    """Create version 1; retries with the same key and payload return the original result."""
+    return _response(
+        await service.create(
+            definition, caller, idempotency_key=idempotency_key,
+            payload_hash=_payload_hash(definition) if idempotency_key is not None else None,
+        )
+    )
 
 
 @router.delete("/{workout_id}", status_code=204)
@@ -144,10 +162,21 @@ async def delete(workout_id: UUID, service: Service, caller: Private) -> None:
 
 @router.post("/{workout_id}/versions", status_code=201)
 async def edit(
-    workout_id: UUID, definition: WorkoutDefinition, service: Service, caller: Private
+    workout_id: UUID,
+    definition: WorkoutDefinition,
+    service: Service,
+    caller: Private,
+    idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key", max_length=128)] = None,
+    expected_version: Annotated[int | None, Header(alias="If-Match", gt=0)] = None,
 ) -> WorkoutResponse:
-    """Save the full definition as a new active version; earlier versions stay unchanged."""
-    return _response(await service.edit(workout_id, definition, caller))
+    """Append a version only when the client's base version is still active."""
+    return _response(
+        await service.edit(
+            workout_id, definition, caller, expected_version=expected_version,
+            idempotency_key=idempotency_key,
+            payload_hash=_payload_hash(definition) if idempotency_key is not None else None,
+        )
+    )
 
 
 @admin_router.post("", status_code=201)
@@ -220,13 +249,18 @@ async def executions(
 
 
 @execution_router.post("", status_code=201)
-async def record(body: ExecutionRequest, owner: Owner, service: Service) -> Execution:
-    """Add a history entry: the caller performed this exact workout version at `performed_at`.
-
-    The time may be at most 5 minutes ahead of the server clock. The recording is uploaded
-    separately and is optional.
-    """
-    return await service.record(body.workout_id, body.workout_version, body.performed_at, owner)
+async def record(
+    body: ExecutionRequest,
+    owner: Owner,
+    service: Service,
+    idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key", max_length=128)] = None,
+) -> Execution:
+    """Add a history entry; repeat submissions with the same key do not duplicate it."""
+    return await service.record(
+        body.workout_id, body.workout_version, body.performed_at, owner,
+        idempotency_key=idempotency_key,
+        payload_hash=_payload_hash(body) if idempotency_key is not None else None,
+    )
 
 
 @execution_router.get("/{execution_id}")

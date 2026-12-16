@@ -129,6 +129,9 @@ def setup():
         "recording",
         "delete_workout",
         "video",
+        "find_workout_by_create_key",
+        "find_workout_version_by_operation",
+        "find_execution_by_operation",
     ):
         setattr(repository, name, AsyncMock())
     catalog = Mock(
@@ -321,6 +324,87 @@ def test_mobile_workout_routes_create_private_versions_and_history(setup):
     assert result.status_code == 201
     assert a.client.get(base + "/executions").status_code == 200
     assert a.client.get(f"{base}/executions/{uuid4()}").status_code == 200
+
+
+def _service_for_idempotency_tests(repository):
+    catalog = Mock()
+    store = Mock(put=AsyncMock(), delete=AsyncMock(), sign=AsyncMock())
+    media_repository = Mock(add=AsyncMock(), commit=AsyncMock(), rollback=AsyncMock())
+    media = MediaService(store, media_repository, 1024, 1024, 300, lambda: NOW)
+    return WorkoutService(repository, catalog, media, lambda: NOW)
+
+
+@pytest.mark.asyncio
+async def test_create_idempotency_returns_existing_workout_without_duplicate_insert():
+    existing = workout()
+    repository = Mock(
+        find_workout_by_create_key=AsyncMock(return_value=(existing, "a" * 64)),
+        add_workout=Mock(),
+        commit=AsyncMock(),
+    )
+    service = _service_for_idempotency_tests(repository)
+
+    result = await service.create(
+        DEFINITION, USER, idempotency_key="retry-create-1", payload_hash="a" * 64
+    )
+
+    assert result is existing
+    repository.find_workout_by_create_key.assert_awaited_once_with("retry-create-1")
+    repository.add_workout.assert_not_called()
+    repository.commit.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_idempotency_key_cannot_be_reused_with_another_payload():
+    repository = Mock(
+        find_workout_by_create_key=AsyncMock(return_value=(workout(), "a" * 64)),
+        add_workout=Mock(),
+    )
+    service = _service_for_idempotency_tests(repository)
+
+    with pytest.raises(Conflict):
+        await service.create(
+            DEFINITION, USER, idempotency_key="retry-create-1", payload_hash="b" * 64
+        )
+    repository.add_workout.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_edit_rejects_stale_if_match_version():
+    repository = Mock(
+        find_workout_version_by_operation=AsyncMock(return_value=None),
+        workout=AsyncMock(return_value=workout(version=3, active=3)),
+        add_workout=Mock(),
+    )
+    service = _service_for_idempotency_tests(repository)
+
+    with pytest.raises(Conflict):
+        await service.edit(
+            uuid4(), DEFINITION, USER, expected_version=2,
+            idempotency_key="stale-edit-1", payload_hash="a" * 64,
+        )
+    repository.add_workout.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_execution_idempotency_returns_existing_history_entry():
+    existing = execution()
+    repository = Mock(
+        find_execution_by_operation=AsyncMock(return_value=(existing, "a" * 64)),
+        add_execution=Mock(),
+        commit=AsyncMock(),
+    )
+    service = _service_for_idempotency_tests(repository)
+
+    result = await service.record(
+        existing.workout_id, existing.workout_version, existing.performed_at, USER,
+        idempotency_key="retry-execution-1", payload_hash="a" * 64,
+    )
+
+    assert result is existing
+    repository.find_execution_by_operation.assert_awaited_once_with("retry-execution-1")
+    repository.add_execution.assert_not_called()
+    repository.commit.assert_not_awaited()
 
 
 def test_admin_can_create_shared_workouts_but_not_access_private_definitions(setup):

@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 """Relational board publications and immutable hold geometry."""
 
 from collections.abc import Sequence

@@ -46,7 +46,22 @@ class WorkoutRepository(Protocol):
     async def next_version(self, workout_id: UUID) -> int:
         """One above the highest version number ever used for this workout."""
 
-    def add_workout(self, workout: Workout) -> None:
+    async def find_workout_by_create_key(self, key: str) -> tuple[Workout, str | None] | None:
+        """Return a previously created workout and its request hash."""
+
+    async def find_workout_version_by_operation(
+        self, key: str
+    ) -> tuple[Workout, str | None] | None:
+        """Return a previously created immutable version and its request hash."""
+
+    async def find_execution_by_operation(
+        self, key: str
+    ) -> tuple[Execution, str | None] | None:
+        """Return a previously recorded execution and its request hash."""
+
+    def add_workout(
+        self, workout: Workout, *, idempotency_key: str | None = None, payload_hash: str | None = None
+    ) -> None:
         """Stage a version, and the identity for version 1, without I/O."""
 
     async def activate(self, workout_id: UUID, version: int) -> None:
@@ -77,7 +92,9 @@ class WorkoutRepository(Protocol):
     async def execution(self, execution_id: UUID) -> Execution | None:
         """One execution regardless of owner; callers check access."""
 
-    def add_execution(self, execution: Execution) -> None:
+    def add_execution(
+        self, execution: Execution, *, idempotency_key: str | None = None, payload_hash: str | None = None
+    ) -> None:
         """Stage an execution without I/O."""
 
     async def attach_recording(self, execution_id: UUID, asset_id: UUID) -> bool:
@@ -119,12 +136,28 @@ class WorkoutService:
         return workout
 
     async def create(
-        self, definition: WorkoutDefinition, scope: Scope, video: BinaryIO | None = None
+        self,
+        definition: WorkoutDefinition,
+        scope: Scope,
+        video: BinaryIO | None = None,
+        *,
+        idempotency_key: str | None = None,
+        payload_hash: str | None = None,
     ) -> Workout:
         """Validate against the board version and commit version 1 owned by the scope.
 
         An optional video is uploaded before the version is written; see MediaService.save.
         """
+        if idempotency_key is not None:
+            existing = await self.repository.find_workout_by_create_key(idempotency_key)
+            if existing is not None:
+                workout, stored_hash = existing
+                if (
+                    not workout.writable_in(scope)
+                    or stored_hash != payload_hash
+                ):
+                    raise Conflict
+                return workout
         await self._validate(definition)
         workout = Workout(
             id=uuid4(),
@@ -135,7 +168,9 @@ class WorkoutService:
             created_at=self.clock(),
         )
         if video is None:
-            self.repository.add_workout(workout)
+            self.repository.add_workout(
+                workout, idempotency_key=idempotency_key, payload_hash=payload_hash
+            )
             await self.repository.commit()
         else:
             # End the validation read so no connection is held during the upload.
@@ -144,7 +179,9 @@ class WorkoutService:
             async def attach(asset: MediaAsset) -> None:
                 nonlocal workout
                 workout = workout.model_copy(update={"video_id": asset.id})
-                self.repository.add_workout(workout)
+                self.repository.add_workout(
+                    workout, idempotency_key=idempotency_key, payload_hash=payload_hash
+                )
 
             await self.media.save(MediaKind.VIDEO, video, attach)
         logger.info("Workout created workout_id=%s shared=%s", workout.id, workout.owner_id is None)
@@ -158,17 +195,32 @@ class WorkoutService:
         video: BinaryIO | None = None,
         *,
         keep_video: bool = True,
+        expected_version: int | None = None,
+        idempotency_key: str | None = None,
+        payload_hash: str | None = None,
     ) -> Workout:
         """Commit the definition as version max+1 and activate it.
 
         Without a new video the version keeps the active version's video, unless keep_video is
         False. A new video is uploaded first; the identity is then locked again for the write.
         """
+        if idempotency_key is not None:
+            existing = await self.repository.find_workout_version_by_operation(idempotency_key)
+            if existing is not None:
+                workout, stored_hash = existing
+                if not workout.writable_in(scope) or stored_hash != payload_hash:
+                    raise Conflict
+                return workout
         previous = await self.workout(workout_id, scope, write=True)
+        if expected_version is not None and previous.active_version != expected_version:
+            raise Conflict
         await self._validate(definition)
         if video is None:
             video_id = previous.video_id if keep_video else None
-            workout = await self._stage_version(workout_id, definition, previous.owner_id, video_id)
+            workout = await self._stage_version(
+                workout_id, definition, previous.owner_id, video_id,
+                idempotency_key=idempotency_key, payload_hash=payload_hash,
+            )
             await self.repository.commit()
         else:
             # Release the row lock and connection during the upload; attach locks again.
@@ -178,7 +230,10 @@ class WorkoutService:
             async def attach(asset: MediaAsset) -> None:
                 current = await self.workout(workout_id, scope, write=True)
                 staged.append(
-                    await self._stage_version(workout_id, definition, current.owner_id, asset.id)
+                    await self._stage_version(
+                        workout_id, definition, current.owner_id, asset.id,
+                        idempotency_key=idempotency_key, payload_hash=payload_hash,
+                    )
                 )
 
             await self.media.save(MediaKind.VIDEO, video, attach)
@@ -192,6 +247,9 @@ class WorkoutService:
         definition: WorkoutDefinition,
         owner_id: UUID | None,
         video_id: UUID | None,
+        *,
+        idempotency_key: str | None = None,
+        payload_hash: str | None = None,
     ) -> Workout:
         version = await self.repository.next_version(workout_id)
         workout = Workout(
@@ -203,7 +261,9 @@ class WorkoutService:
             created_at=self.clock(),
             video_id=video_id,
         )
-        self.repository.add_workout(workout)
+        self.repository.add_workout(
+            workout, idempotency_key=idempotency_key, payload_hash=payload_hash
+        )
         await self.repository.activate(workout_id, version)
         return workout
 
@@ -241,9 +301,23 @@ class WorkoutService:
         return selected.model_copy(update={"active_version": version})
 
     async def record(
-        self, workout_id: UUID, version: int, performed_at: datetime, user_id: UUID
+        self,
+        workout_id: UUID,
+        version: int,
+        performed_at: datetime,
+        user_id: UUID,
+        *,
+        idempotency_key: str | None = None,
+        payload_hash: str | None = None,
     ) -> Execution:
         """Commit a history entry for a readable version, allowing small client clock drift."""
+        if idempotency_key is not None:
+            existing = await self.repository.find_execution_by_operation(idempotency_key)
+            if existing is not None:
+                execution, stored_hash = existing
+                if execution.user_id != user_id or stored_hash != payload_hash:
+                    raise Conflict
+                return execution
         await self.workout(workout_id, user_id, version)
         now = self.clock()
         if not performed_in_past(performed_at, now):
@@ -256,7 +330,9 @@ class WorkoutService:
             performed_at=performed_at,
             created_at=now,
         )
-        self.repository.add_execution(execution)
+        self.repository.add_execution(
+            execution, idempotency_key=idempotency_key, payload_hash=payload_hash
+        )
         await self.repository.commit()
         logger.info("Workout execution recorded execution_id=%s", execution.id)
         return execution

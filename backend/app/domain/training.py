@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 """Immutable board and workout definitions, independent of persistence and HTTP."""
 
 from datetime import datetime, timedelta
