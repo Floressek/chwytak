@@ -13,6 +13,7 @@ wheels/
 .env
 .env.*
 !.env.example
+mobile/config/dev.json
 
 # IDEs
 .idea/
@@ -34,9 +35,13 @@ htmlcov/
 # Logs
 *.log
 
-# Mobile build output
+# Flutter, Drift and IDE output
 mobile/build/
 mobile/.dart_tool/
+mobile/.flutter-plugins-dependencies
+mobile/**/*.iml
+mobile/lib/core/database/app_database.g.dart
+mobile/coverage/
 
 # Streamlit secrets are generated outside the repository by the panel launcher.
 .streamlit/secrets.toml

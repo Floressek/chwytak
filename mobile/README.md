@@ -13,19 +13,17 @@ Frontend Android/iOS zintegrowany z obecnym API FastAPI (`/api/v1`). Aplikacja o
 W PowerShell przejdź do katalogu `mobile/`:
 
 ```powershell
-Copy-Item config/dev.example.json config/dev.json
-Set-ExecutionPolicy -Scope Process Bypass -Force
-.\tool\bootstrap_native.ps1
+if (-not (Test-Path config/dev.json)) { Copy-Item config/dev.example.json config/dev.json }
 flutter pub get
-dart run build_runner build --delete-conflicting-outputs
+dart run build_runner build
 dart format lib test
 flutter analyze
 flutter test --coverage
 ```
 
-`bootstrap_native.ps1` uruchamiaj wyłącznie wtedy, gdy foldery `android/` i `ios/` jeszcze nie istnieją. Skrypt tworzy natywne foldery projektu, nie nadpisując kodu Flutter. Jeżeli foldery już istnieją, skrypt celowo zakończy działanie. `ExecutionPolicy Bypass` jest ustawiony wyłącznie dla bieżącego procesu PowerShell.
+Repozytorium zawiera projekty `android/` i `ios/` oraz `pubspec.lock`. Po sklonowaniu pomiń skrypt `bootstrap_native.ps1`, który służy do tworzenia obu projektów od zera.
 
-`build_runner` generuje `lib/core/database/app_database.g.dart`; nie należy edytować tego pliku ręcznie.
+`build_runner` generuje lokalnie `lib/core/database/app_database.g.dart`. Git ignoruje ten plik. Po zmianie definicji tabel ponownie uruchom `dart run build_runner build`.
 
 ## Konfiguracja i uruchomienie
 
@@ -66,6 +64,9 @@ Typowe źródła błędu `Google Sign-In`: Web Client ID nie ustawiony albo inny
 
 ## Aktualny przepływ aplikacji
 
+- Na ekranie **Treningi** dotknij ikony zakładki na karcie lub w szczegółach planu, aby dodać go do **Ulubionych**. Ulubione są zapisane na tym urządzeniu i działają bez logowania.
+- Przycisk obok wyszukiwarki rozwija filtry **Moja tablica** i **Do 15 min**. Drugi filtr uwzględnia planowany czas rozgrzewki i przerw.
+- Po ostatnim etapie zobaczysz podsumowanie planu. Liczby serii i powtórzeń wynikają z planu, również gdy pominięto część etapów. Wybierz **Zapisz w historii**, aby potwierdzić wykonanie.
 - Logowanie: `google_sign_in` otrzymuje Google ID token; backend wymienia go na access/refresh token Chwytaka. Refresh token jest przechowywany przez `flutter_secure_storage`; access token pozostaje w pamięci procesu.
 - Katalog: po zalogowaniu aplikacja stronicuje `GET /hangboards` i `GET /workouts` aż do pobrania wszystkich wyników. Odrębne błędy endpointów nie blokują pozostałych zasobów. Dla dwóch wspieranych tablic aplikacja zapisuje lokalnie najnowszą opublikowaną geometrię, klasyfikację i numer wersji; korzysta z podpisanego `image_url` z backendu, a po jego wygaśnięciu lub offline wraca do wbudowanego zdjęcia.
 - Edycja: aplikacja wysyła nową wersję prywatnego planu przez `POST /workouts/{id}/versions`; nagłówek `If-Match` wskazuje aktywną wersję bazową.
@@ -113,4 +114,4 @@ flutter analyze
 flutter test --coverage
 ```
 
-Przed pierwszym testem wygeneruj Drift przez `dart run build_runner build --delete-conflicting-outputs`.
+Przed pierwszym testem wygeneruj kod Drift poleceniem `dart run build_runner build`.

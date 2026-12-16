@@ -18,10 +18,8 @@ class BoardsScreen extends ConsumerWidget {
         padding: const EdgeInsets.fromLTRB(20, 8, 20, 28),
         children: [
           Text(
-            'Wybierz model, na którym trenujesz. Zdjęcia Beastmaker 1000 i 2000 są zapisane lokalnie, więc katalog działa bez internetu. Pola chwytów są wstępnie dopasowanymi obszarami dotykowymi.',
-            style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-              color: Theme.of(context).colorScheme.onSurfaceVariant,
-            ),
+            'Wybierz swoją tablicę lub sprawdź układ chwytów.',
+            style: Theme.of(context).textTheme.bodyMedium,
           ),
           const SizedBox(height: 18),
           ...state.boards.map(
@@ -71,33 +69,32 @@ class _BoardCard extends StatelessWidget {
                       ),
                       const SizedBox(height: 2),
                       Text(
-                        board.manufacturer,
+                        selected ? 'Moja tablica' : 'Dostępna offline',
                         style: Theme.of(context).textTheme.bodySmall,
                       ),
                     ],
                   ),
                 ),
                 if (selected)
-                  const Icon(
+                  Icon(
                     Icons.check_circle_rounded,
-                    color: Color(0xFF3C9E73),
+                    color: Theme.of(context).colorScheme.primary,
                   ),
-                if (!board.isVerified)
-                  const _StatusTag(label: 'Obszary orientacyjne'),
               ],
             ),
             const SizedBox(height: 10),
-            BoardMap(board: board, compact: true),
+            BoardMap(board: board),
             const SizedBox(height: 7),
             Row(
               children: [
-                Text(
-                  '${board.holds.length} obszarów chwytów',
-                  style: Theme.of(context).textTheme.bodySmall,
+                Expanded(
+                  child: Text(
+                    'Chwyty (${board.holds.length})',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
                 ),
-                const Spacer(),
                 Text(
-                  'Szczegóły',
+                  'Mapa chwytów',
                   style: Theme.of(context).textTheme.labelLarge
                       ?.copyWith(color: Theme.of(context).colorScheme.primary),
                 ),
@@ -108,19 +105,5 @@ class _BoardCard extends StatelessWidget {
         ),
       ),
     ),
-  );
-}
-
-class _StatusTag extends StatelessWidget {
-  const _StatusTag({required this.label});
-  final String label;
-  @override
-  Widget build(BuildContext context) => Container(
-    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
-    decoration: BoxDecoration(
-      color: Theme.of(context).colorScheme.tertiaryContainer,
-      borderRadius: BorderRadius.circular(20),
-    ),
-    child: Text(label, style: Theme.of(context).textTheme.labelSmall),
   );
 }

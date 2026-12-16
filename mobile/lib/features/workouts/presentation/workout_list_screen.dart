@@ -4,8 +4,19 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../app/providers.dart';
 import '../../../core/utils/formatters.dart';
-import '../../../core/widgets/section_header.dart';
+import '../../../core/widgets/training_ui.dart';
 import '../domain/models.dart';
+import 'favorite_button.dart';
+
+enum _Group {
+  all('Wszystkie'),
+  ready('Gotowe'),
+  mine('Moje'),
+  starred('Ulubione');
+
+  const _Group(this.label);
+  final String label;
+}
 
 class WorkoutListScreen extends ConsumerStatefulWidget {
   const WorkoutListScreen({super.key});
@@ -14,199 +25,259 @@ class WorkoutListScreen extends ConsumerStatefulWidget {
 }
 
 class _WorkoutListScreenState extends ConsumerState<WorkoutListScreen> {
-  int _filter = 0;
-  String _query = '';
+  _Group _filter = _Group.all;
+  bool _filtersOpen = false;
+  bool _myBoard = false;
+  bool _short = false;
+  final _query = TextEditingController();
+
+  @override
+  void dispose() {
+    _query.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
     final state = ref.watch(appControllerProvider);
-    final workouts = state.workouts.where((workout) {
-      final matchesFilter =
-          _filter == 0 ||
-          (_filter == 1 && workout.isSystem) ||
-          (_filter == 2 && !workout.isSystem);
-      final matchesQuery =
-          workout.name.toLowerCase().contains(_query.toLowerCase()) ||
-          workout.goal.toLowerCase().contains(_query.toLowerCase());
-      return matchesFilter && matchesQuery;
+    final theme = Theme.of(context);
+    final query = _query.text.trim().toLowerCase();
+    final favorites = ref.watch(favoritePlansProvider);
+    final moreFilters = _myBoard || _short;
+    final workouts = state.workouts.where((w) {
+      final inGroup = switch (_filter) {
+        _Group.all => true,
+        _Group.ready => w.isSystem,
+        _Group.mine => !w.isSystem,
+        _Group.starred => favorites.value?.contains(w.id) ?? false,
+      };
+      if (!inGroup ||
+          (_myBoard && w.boardId != state.selectedBoardId) ||
+          (_short && w.estimatedMinutes > 15)) {
+        return false;
+      }
+      final board = state.boardById(w.boardId);
+      return [
+        w.name,
+        w.goal,
+        board?.name ?? '',
+      ].any((text) => text.toLowerCase().contains(query));
     }).toList();
-
+    final emptyGroup = query.isEmpty && !moreFilters;
+    final quickFilters = Wrap(
+      spacing: 8,
+      children: [
+        if (_filtersOpen || _myBoard)
+          FilterChip(
+            label: const Text('Moja tablica'),
+            selected: _myBoard,
+            onSelected: (v) => setState(() => _myBoard = v),
+          ),
+        if (_filtersOpen || _short)
+          FilterChip(
+            label: const Text('Do 15 min'),
+            selected: _short,
+            onSelected: (v) => setState(() => _short = v),
+          ),
+      ],
+    );
     return Scaffold(
       appBar: AppBar(
         title: const Text('Treningi'),
         actions: [
-          IconButton.filledTonal(
+          TextButton.icon(
             onPressed: () => context.push('/workouts/new'),
             icon: const Icon(Icons.add_rounded),
-            tooltip: 'Utwórz trening',
+            label: const Text('Nowy plan'),
           ),
-          const SizedBox(width: 10),
+          const SizedBox(width: 8),
         ],
       ),
       body: ListView(
-        padding: const EdgeInsets.fromLTRB(20, 8, 20, 28),
+        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+        padding: const EdgeInsets.fromLTRB(18, 8, 18, 24),
         children: [
-          Text(
-            'Wybierz plan dla swojej sesji albo przygotuj własny.',
-            style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-              color: Theme.of(context).colorScheme.onSurfaceVariant,
-            ),
-          ),
-          const SizedBox(height: 18),
-          TextField(
-            decoration: const InputDecoration(
-              prefixIcon: Icon(Icons.search_rounded),
-              hintText: 'Szukaj treningu',
-            ),
-            onChanged: (value) => setState(() => _query = value),
-          ),
-          const SizedBox(height: 14),
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              children: [
-                _FilterChip(
-                  label: 'Wszystkie',
-                  selected: _filter == 0,
-                  onTap: () => setState(() => _filter = 0),
+          Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: _query,
+                  textInputAction: TextInputAction.search,
+                  decoration: InputDecoration(
+                    prefixIcon: const Icon(Icons.search_rounded),
+                    hintText: 'Nazwa, cel lub tablica',
+                    suffixIcon: _query.text.isEmpty
+                        ? null
+                        : IconButton(
+                            tooltip: 'Wyczyść wyszukiwanie',
+                            onPressed: () => setState(_query.clear),
+                            icon: const Icon(Icons.close_rounded),
+                          ),
+                  ),
+                  onChanged: (_) => setState(() {}),
                 ),
-                const SizedBox(width: 8),
-                _FilterChip(
-                  label: 'Gotowe',
-                  selected: _filter == 1,
-                  onTap: () => setState(() => _filter = 1),
+              ),
+              const SizedBox(width: 8),
+              IconButton.filledTonal(
+                tooltip: _filtersOpen ? 'Ukryj filtry' : 'Więcej filtrów',
+                style: IconButton.styleFrom(
+                  backgroundColor: moreFilters || _filtersOpen
+                      ? theme.colorScheme.primaryContainer
+                      : theme.colorScheme.surface,
+                  foregroundColor: moreFilters || _filtersOpen
+                      ? theme.colorScheme.onPrimaryContainer
+                      : theme.colorScheme.onSurface,
+                  minimumSize: const Size(50, 50),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14),
+                  ),
                 ),
-                const SizedBox(width: 8),
-                _FilterChip(
-                  label: 'Moje plany',
-                  selected: _filter == 2,
-                  onTap: () => setState(() => _filter = 2),
+                onPressed: () => setState(() => _filtersOpen = !_filtersOpen),
+                icon: Icon(
+                  _filtersOpen ? Icons.expand_less_rounded : Icons.tune_rounded,
                 ),
-              ],
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 6,
+            children: [
+              for (final group in _Group.values)
+                ChoiceChip(
+                  showCheckmark: false,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 3,
+                    vertical: 6,
+                  ),
+                  label: Text(group.label),
+                  selected: group == _filter,
+                  onSelected: (_) => setState(() => _filter = group),
+                ),
+            ],
+          ),
+          if (MediaQuery.disableAnimationsOf(context))
+            quickFilters
+          else
+            AnimatedSize(
+              alignment: Alignment.topLeft,
+              duration: const Duration(milliseconds: 200),
+              curve: Curves.easeOutCubic,
+              child: quickFilters,
             ),
-          ),
-          const SizedBox(height: 22),
-          SectionHeader(
-            title:
-                '${workouts.length} ${workouts.length == 1 ? 'plan' : 'planów'}',
-          ),
           const SizedBox(height: 12),
-          if (workouts.isEmpty)
-            const _EmptyWorkouts()
+          if (_filter == _Group.starred && favorites.isLoading)
+            const LinearProgressIndicator()
+          else if (_filter == _Group.starred && favorites.hasError)
+            OutlinedButton(
+              onPressed: () => ref.invalidate(favoritePlansProvider),
+              child: const Text('Wczytaj ulubione ponownie'),
+            )
+          else if (workouts.isEmpty)
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  children: [
+                    Icon(
+                      Icons.search_off_rounded,
+                      size: 40,
+                      color: theme.colorScheme.primary,
+                    ),
+                    const SizedBox(height: 12),
+                    Text(
+                      _filter == _Group.mine && emptyGroup
+                          ? 'Nie masz własnych planów'
+                          : _filter == _Group.starred && emptyGroup
+                          ? 'Dodaj plan do ulubionych, dotykając zakładki na jego karcie.'
+                          : 'Brak pasujących planów',
+                      textAlign: TextAlign.center,
+                      style: theme.textTheme.titleMedium,
+                    ),
+                    const SizedBox(height: 12),
+                    if (_filter == _Group.mine && emptyGroup)
+                      FilledButton(
+                        onPressed: () => context.push('/workouts/new'),
+                        child: const Text('Utwórz plan'),
+                      )
+                    else if (state.workouts.isNotEmpty)
+                      OutlinedButton(
+                        onPressed: () => setState(() {
+                          _query.clear();
+                          _filter = _Group.all;
+                          _myBoard = false;
+                          _short = false;
+                        }),
+                        child: const Text('Wyczyść filtry'),
+                      ),
+                  ],
+                ),
+              ),
+            )
           else
             ...workouts.map(
-              (workout) => Padding(
-                padding: const EdgeInsets.only(bottom: 12),
-                child: _WorkoutTile(
-                  workout: workout,
-                  onTap: () => context.push('/workouts/${workout.id}'),
+              (workout) => Reveal(
+                key: ValueKey((workout.id, _filter, _short, _myBoard)),
+                child: Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: _WorkoutTile(
+                    workout: workout,
+                    board: state.boardById(workout.boardId),
+                  ),
                 ),
               ),
             ),
         ],
-      ),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: () => context.push('/workouts/new'),
-        icon: const Icon(Icons.add_rounded),
-        label: const Text('Własny trening'),
       ),
     );
   }
 }
 
-class _FilterChip extends StatelessWidget {
-  const _FilterChip({
-    required this.label,
-    required this.selected,
-    required this.onTap,
-  });
-  final String label;
-  final bool selected;
-  final VoidCallback onTap;
-  @override
-  Widget build(BuildContext context) => ChoiceChip(
-    label: Text(label),
-    selected: selected,
-    onSelected: (_) => onTap(),
-  );
-}
-
 class _WorkoutTile extends StatelessWidget {
-  const _WorkoutTile({required this.workout, required this.onTap});
+  const _WorkoutTile({required this.workout, required this.board});
   final WorkoutTemplate workout;
-  final VoidCallback onTap;
+  final BoardDefinition? board;
+
   @override
   Widget build(BuildContext context) {
-    final color = switch (workout.level) {
-      WorkoutLevel.beginner => const Color(0xFF63BD91),
-      WorkoutLevel.intermediate => const Color(0xFFE0A94F),
-      WorkoutLevel.advanced => const Color(0xFFD97C70),
-    };
+    final theme = Theme.of(context);
+    final sets = workout.exercises.fold(0, (n, e) => n + e.sets);
     return Card(
+      clipBehavior: Clip.antiAlias,
       child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(22),
+        onTap: () => context.push('/workouts/${workout.id}'),
         child: Padding(
-          padding: const EdgeInsets.all(17),
+          padding: const EdgeInsets.fromLTRB(16, 4, 12, 16),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Row(
                 children: [
-                  Expanded(
-                    child: Text(
-                      workout.name,
-                      style: Theme.of(context).textTheme.titleMedium,
+                  Expanded(child: Caption(board?.name ?? 'Brak tablicy')),
+                  if (!workout.isSystem)
+                    const Icon(
+                      Icons.person_outline_rounded,
+                      semanticLabel: 'Mój plan',
                     ),
-                  ),
-                  Container(
-                    width: 8,
-                    height: 8,
-                    decoration: BoxDecoration(
-                      color: color,
-                      shape: BoxShape.circle,
-                    ),
-                  ),
-                  const SizedBox(width: 7),
-                  Text(
-                    levelLabel(workout.level.name),
-                    style: Theme.of(context).textTheme.bodySmall,
-                  ),
+                  FavoriteButton(workoutId: workout.id),
                 ],
               ),
-              const SizedBox(height: 5),
-              Text(
-                workout.subtitle,
-                style: Theme.of(context).textTheme.bodySmall,
-              ),
-              const SizedBox(height: 15),
-              Row(
+              Text(workout.name, style: theme.textTheme.titleLarge),
+              Text(workout.subtitle, style: theme.textTheme.bodySmall),
+              const SizedBox(height: 14),
+              Wrap(
+                spacing: 12,
+                runSpacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
-                  const Icon(Icons.timer_outlined, size: 16),
-                  const SizedBox(width: 5),
                   Text(
-                    'ok. ${workout.estimatedMinutes} min',
-                    style: Theme.of(context).textTheme.bodySmall,
+                    '${workout.estimatedMinutes} min',
+                    style: theme.textTheme.labelLarge,
                   ),
-                  const SizedBox(width: 14),
-                  const Icon(Icons.repeat_rounded, size: 16),
-                  const SizedBox(width: 5),
+                  Text(setsLabel(sets), style: theme.textTheme.labelLarge),
                   Text(
-                    '${workout.exercises.fold<int>(0, (sum, exercise) => sum + exercise.sets)} serii',
-                    style: Theme.of(context).textTheme.bodySmall,
-                  ),
-                  const Spacer(),
-                  Icon(
-                    workout.isSystem
-                        ? Icons.verified_outlined
-                        : Icons.person_outline,
-                    size: 17,
-                    color: Theme.of(context).colorScheme.primary,
-                  ),
-                  const SizedBox(width: 4),
-                  Text(
-                    workout.isSystem ? 'Gotowy' : 'Własny',
-                    style: Theme.of(context).textTheme.bodySmall,
+                    levelLabel(workout.level.name),
+                    style: theme.textTheme.bodySmall,
                   ),
                 ],
               ),
@@ -216,30 +287,4 @@ class _WorkoutTile extends StatelessWidget {
       ),
     );
   }
-}
-
-class _EmptyWorkouts extends StatelessWidget {
-  const _EmptyWorkouts();
-  @override
-  Widget build(BuildContext context) => Card(
-    child: Padding(
-      padding: const EdgeInsets.all(26),
-      child: Column(
-        children: [
-          const Icon(Icons.search_off_rounded, size: 34),
-          const SizedBox(height: 10),
-          Text(
-            'Nie znaleziono treningów',
-            style: Theme.of(context).textTheme.titleMedium,
-          ),
-          const SizedBox(height: 5),
-          Text(
-            'Zmień wyszukiwanie lub utwórz własny plan.',
-            style: Theme.of(context).textTheme.bodySmall,
-            textAlign: TextAlign.center,
-          ),
-        ],
-      ),
-    ),
-  );
 }

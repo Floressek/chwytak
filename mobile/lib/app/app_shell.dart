@@ -32,9 +32,9 @@ class AppShell extends StatelessWidget {
             label: 'Tablice',
           ),
           NavigationDestination(
-            icon: Icon(Icons.insights_outlined),
-            selectedIcon: Icon(Icons.insights),
-            label: 'Postępy',
+            icon: Icon(Icons.history_outlined),
+            selectedIcon: Icon(Icons.history_rounded),
+            label: 'Historia',
           ),
           NavigationDestination(
             icon: Icon(Icons.person_outline),

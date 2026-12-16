@@ -3,144 +3,165 @@ import 'package:material_ui/material_ui.dart';
 class AppTheme {
   const AppTheme._();
 
-  static const Color accent = Color(0xFF73D3AC);
-  static const Color darkBackground = Color(0xFF10191D);
-  static const Color darkSurface = Color(0xFF19262B);
-  static const Color lightBackground = Color(0xFFF4F6F3);
-  static const Color lightSurface = Color(0xFFFFFFFF);
+  static const accent = Color(0xFFC1FA51);
+  static const ink = Color(0xFF101214);
 
-  static ThemeData light() {
-    final scheme = ColorScheme.fromSeed(
-      seedColor: const Color(0xFF286A52),
-      brightness: Brightness.light,
-      surface: lightSurface,
-    );
-    return ThemeData(
-      useMaterial3: true,
-      colorScheme: scheme,
-      scaffoldBackgroundColor: lightBackground,
-      cardTheme: CardThemeData(
-        color: lightSurface,
-        elevation: 0,
-        margin: EdgeInsets.zero,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
-      ),
-      appBarTheme: const AppBarTheme(
-        backgroundColor: lightBackground,
-        surfaceTintColor: Colors.transparent,
-        elevation: 0,
-        centerTitle: false,
-      ),
-      inputDecorationTheme: InputDecorationTheme(
-        filled: true,
-        fillColor: const Color(0xFFECEFEC),
-        border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(14),
-          borderSide: BorderSide.none,
-        ),
-      ),
-      navigationBarTheme: NavigationBarThemeData(
-        backgroundColor: lightSurface,
-        indicatorColor: const Color(0xFFDCEFE5),
-        labelTextStyle: WidgetStateProperty.resolveWith(
-          (states) => TextStyle(
-            fontSize: 11,
-            fontWeight: states.contains(WidgetState.selected)
-                ? FontWeight.w700
-                : FontWeight.w500,
-          ),
-        ),
-      ),
-      chipTheme: ChipThemeData(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(50)),
-      ),
-      textTheme: _textTheme(scheme),
-    );
-  }
+  static ThemeData light() => _theme(Brightness.light);
+  static ThemeData dark() => _theme(Brightness.dark);
 
-  static ThemeData dark() {
+  static ThemeData _theme(Brightness brightness) {
+    final dark = brightness == Brightness.dark;
+    final background = dark ? ink : const Color(0xFFF3F4F2);
+    final surface = dark ? const Color(0xFF1C1F22) : Colors.white;
+    final text = dark ? const Color(0xFFF8FAF6) : ink;
+    final muted = dark ? const Color(0xFFB4BBC0) : const Color(0xFF535A60);
+    final line = dark ? const Color(0xFF35393C) : const Color(0xFFDCE0DE);
+    final primary = dark ? accent : const Color(0xFF3B6400);
     final scheme =
         ColorScheme.fromSeed(
           seedColor: accent,
-          brightness: Brightness.dark,
-          surface: darkSurface,
+          brightness: brightness,
+          surface: surface,
         ).copyWith(
-          primary: accent,
-          onPrimary: const Color(0xFF09251A),
-          secondary: const Color(0xFF9BBEB0),
-          surface: darkSurface,
+          primary: primary,
+          onPrimary: dark ? ink : Colors.white,
+          primaryContainer: accent,
+          onPrimaryContainer: ink,
+          secondaryContainer: accent,
+          onSecondaryContainer: ink,
+          surfaceContainerHighest: dark
+              ? const Color(0xFF292D30)
+              : const Color(0xFFE7EAE7),
+          surfaceContainerLow: surface,
+          onSurface: text,
+          onSurfaceVariant: muted,
+          outlineVariant: line,
         );
-    return ThemeData(
-      useMaterial3: true,
-      colorScheme: scheme,
-      scaffoldBackgroundColor: darkBackground,
+    final theme = ThemeData(useMaterial3: true, colorScheme: scheme);
+    final radius = BorderRadius.circular(16);
+    final shape = RoundedRectangleBorder(borderRadius: radius);
+    final border = OutlineInputBorder(
+      borderRadius: BorderRadius.circular(12),
+      borderSide: BorderSide(color: line),
+    );
+    return theme.copyWith(
+      scaffoldBackgroundColor: background,
+      dividerColor: line,
       cardTheme: CardThemeData(
-        color: darkSurface,
+        color: surface,
         elevation: 0,
         margin: EdgeInsets.zero,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+        shape: shape,
       ),
-      appBarTheme: const AppBarTheme(
-        backgroundColor: darkBackground,
+      appBarTheme: AppBarTheme(
+        backgroundColor: background,
+        foregroundColor: text,
         surfaceTintColor: Colors.transparent,
-        elevation: 0,
+        scrolledUnderElevation: 0,
         centerTitle: false,
+        titleSpacing: 18,
+        titleTextStyle: TextStyle(
+          color: text,
+          fontWeight: FontWeight.w800,
+          fontSize: 23,
+          letterSpacing: -.6,
+        ),
+      ),
+      filledButtonTheme: FilledButtonThemeData(
+        style: FilledButton.styleFrom(
+          minimumSize: const Size(48, 54),
+          backgroundColor: accent,
+          foregroundColor: ink,
+          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+          textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+          shape: shape,
+        ),
+      ),
+      outlinedButtonTheme: OutlinedButtonThemeData(
+        style: OutlinedButton.styleFrom(
+          minimumSize: const Size(48, 50),
+          foregroundColor: text,
+          side: BorderSide(color: scheme.outline),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          shape: shape,
+        ),
       ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
-        fillColor: const Color(0xFF233237),
-        border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(14),
-          borderSide: BorderSide.none,
+        fillColor: surface,
+        helperMaxLines: 3,
+        errorMaxLines: 3,
+        border: border,
+        enabledBorder: border,
+        focusedBorder: border.copyWith(
+          borderSide: BorderSide(color: primary, width: 2),
         ),
       ),
       navigationBarTheme: NavigationBarThemeData(
-        backgroundColor: darkSurface,
-        indicatorColor: const Color(0xFF28483D),
+        backgroundColor: surface,
+        surfaceTintColor: Colors.transparent,
+        elevation: 0,
+        height: 72,
+        indicatorColor: accent,
+        iconTheme: WidgetStateProperty.resolveWith(
+          (states) => IconThemeData(
+            color: states.contains(WidgetState.selected) ? ink : muted,
+            size: 24,
+          ),
+        ),
         labelTextStyle: WidgetStateProperty.resolveWith(
           (states) => TextStyle(
-            fontSize: 11,
-            fontWeight: states.contains(WidgetState.selected)
-                ? FontWeight.w700
-                : FontWeight.w500,
+            fontSize: 12,
+            fontWeight: FontWeight.w600,
+            color: states.contains(WidgetState.selected) ? text : muted,
           ),
         ),
       ),
       chipTheme: ChipThemeData(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(50)),
+        selectedColor: accent,
+        checkmarkColor: ink,
+        labelStyle: TextStyle(
+          fontWeight: FontWeight.w600,
+          color: WidgetStateColor.resolveWith(
+            (states) => states.contains(WidgetState.selected) ? ink : text,
+          ),
+        ),
+        secondaryLabelStyle: const TextStyle(
+          color: ink,
+          fontWeight: FontWeight.w700,
+        ),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
       ),
-      textTheme: _textTheme(scheme),
+      textTheme: theme.textTheme.copyWith(
+        headlineLarge: TextStyle(
+          fontSize: 34,
+          height: 1.08,
+          fontWeight: FontWeight.w900,
+          letterSpacing: -1.1,
+          color: text,
+        ),
+        headlineMedium: TextStyle(
+          fontSize: 27,
+          height: 1.12,
+          fontWeight: FontWeight.w800,
+          letterSpacing: -.7,
+          color: text,
+        ),
+        titleLarge: TextStyle(
+          fontSize: 20,
+          fontWeight: FontWeight.w800,
+          letterSpacing: -.4,
+          color: text,
+        ),
+        titleMedium: TextStyle(
+          fontSize: 17,
+          fontWeight: FontWeight.w700,
+          letterSpacing: -.2,
+          color: text,
+        ),
+        bodyMedium: TextStyle(fontSize: 15, height: 1.4, color: text),
+        bodySmall: TextStyle(fontSize: 13, height: 1.4, color: muted),
+      ),
     );
   }
-
-  static TextTheme _textTheme(ColorScheme scheme) => TextTheme(
-    headlineLarge: TextStyle(
-      fontSize: 30,
-      fontWeight: FontWeight.w800,
-      letterSpacing: -1.2,
-      color: scheme.onSurface,
-    ),
-    headlineMedium: TextStyle(
-      fontSize: 24,
-      fontWeight: FontWeight.w800,
-      letterSpacing: -.7,
-      color: scheme.onSurface,
-    ),
-    titleLarge: TextStyle(
-      fontSize: 19,
-      fontWeight: FontWeight.w700,
-      color: scheme.onSurface,
-    ),
-    titleMedium: TextStyle(
-      fontSize: 15,
-      fontWeight: FontWeight.w700,
-      color: scheme.onSurface,
-    ),
-    bodyMedium: TextStyle(fontSize: 14, height: 1.45, color: scheme.onSurface),
-    bodySmall: TextStyle(
-      fontSize: 12,
-      height: 1.4,
-      color: scheme.onSurfaceVariant,
-    ),
-  );
 }

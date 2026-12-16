@@ -1,8 +1,10 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../app/providers.dart';
+import 'training_week.dart';
 
 class HistoryScreen extends ConsumerWidget {
   const HistoryScreen({super.key});
@@ -11,50 +13,17 @@ class HistoryScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final state = ref.watch(appControllerProvider);
     final history = state.history;
-    final synced = history.where((execution) => execution.isSynced).length;
-
+    final theme = Theme.of(context);
     return Scaffold(
-      appBar: AppBar(title: const Text('Postępy')),
+      appBar: AppBar(title: const Text('Historia')),
       body: ListView(
-        padding: const EdgeInsets.fromLTRB(20, 8, 20, 28),
+        padding: const EdgeInsets.fromLTRB(18, 8, 18, 28),
         children: [
+          TrainingWeek(executions: history, today: DateTime.now()),
+          const SizedBox(height: 24),
           Text(
-            'Historia potwierdzonych wykonań treningów. Aplikacja zapisuje datę, wersję planu i status synchronizacji — nie rejestruje czasu trwania ani postępu serii.',
-            style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-              color: Theme.of(context).colorScheme.onSurfaceVariant,
-            ),
-          ),
-          const SizedBox(height: 18),
-          Row(
-            children: [
-              Expanded(
-                child: _MetricCard(
-                  value: '${history.length}',
-                  label: 'Wykonane treningi',
-                  icon: Icons.check_circle_outline_rounded,
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: _MetricCard(
-                  value: '$synced',
-                  label: 'Zsynchronizowane',
-                  icon: Icons.cloud_done_outlined,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          _MetricCard(
-            value: '${history.length - synced}',
-            label: 'Oczekujące na synchronizację',
-            icon: Icons.sync_rounded,
-            wide: true,
-          ),
-          const SizedBox(height: 26),
-          Text(
-            'Historia treningów',
-            style: Theme.of(context).textTheme.titleLarge,
+            'Wszystkie treningi (${history.length})',
+            style: theme.textTheme.titleLarge,
           ),
           const SizedBox(height: 12),
           if (history.isEmpty)
@@ -66,14 +35,19 @@ class HistoryScreen extends ConsumerWidget {
                     const Icon(Icons.event_note_rounded, size: 34),
                     const SizedBox(height: 10),
                     Text(
-                      'Brak zapisanych wykonań',
+                      'Jeszcze bez treningów',
                       style: Theme.of(context).textTheme.titleMedium,
                     ),
                     const SizedBox(height: 5),
                     Text(
-                      'Po ręcznym potwierdzeniu ukończenia planu pojawi się tutaj wpis historii.',
+                      'Po ostatniej serii wybierz „Zapisz w historii”. Tu zobaczysz swoje treningi.',
                       textAlign: TextAlign.center,
                       style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                    const SizedBox(height: 16),
+                    FilledButton(
+                      onPressed: () => context.go('/workouts'),
+                      child: const Text('Wybierz plan'),
                     ),
                   ],
                 ),
@@ -100,9 +74,12 @@ class HistoryScreen extends ConsumerWidget {
                           .primaryContainer,
                       child: Icon(
                         Icons.check_rounded,
-                        color: Theme.of(context).colorScheme.primary,
+                        color: Theme.of(context).colorScheme.onPrimaryContainer,
                       ),
                     ),
+                    onTap: workout == null
+                        ? null
+                        : () => context.push('/workouts/${workout.id}'),
                     title: Text(workout?.name ?? 'Trening usunięty'),
                     subtitle: Text(
                       '$date\nWersja planu ${execution.workoutVersion} · ${execution.isSynced ? 'Zsynchronizowano' : 'Tylko lokalnie'}',
@@ -124,38 +101,4 @@ class HistoryScreen extends ConsumerWidget {
       ),
     );
   }
-}
-
-class _MetricCard extends StatelessWidget {
-  const _MetricCard({
-    required this.value,
-    required this.label,
-    required this.icon,
-    this.wide = false,
-  });
-  final String value;
-  final String label;
-  final IconData icon;
-  final bool wide;
-  @override
-  Widget build(BuildContext context) => Card(
-    child: Padding(
-      padding: const EdgeInsets.all(16),
-      child: Row(
-        children: [
-          Icon(icon, size: 22, color: Theme.of(context).colorScheme.primary),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(value, style: Theme.of(context).textTheme.titleLarge),
-                Text(label, style: Theme.of(context).textTheme.bodySmall),
-              ],
-            ),
-          ),
-        ],
-      ),
-    ),
-  );
 }

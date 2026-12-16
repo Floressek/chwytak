@@ -4,7 +4,12 @@ import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../app/providers.dart';
+import '../../../core/theme/app_theme.dart';
+import '../../../core/utils/formatters.dart';
 import '../../../core/widgets/section_header.dart';
+import '../../../core/widgets/training_ui.dart';
+import '../../boards/widgets/board_map.dart';
+import '../../history/presentation/training_week.dart';
 import '../../workouts/domain/models.dart';
 
 class HomeScreen extends ConsumerWidget {
@@ -13,192 +18,174 @@ class HomeScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final state = ref.watch(appControllerProvider);
-    final controller = ref.read(appControllerProvider.notifier);
-    final lastWorkout = state.lastWorkout;
-    final featured = state.workouts.firstOrNull;
-    final today = DateFormat('EEEE, d MMMM', 'pl_PL').format(DateTime.now());
+    final today = DateTime.now();
+    final selected = state.boardById(state.selectedBoardId);
+    final last = state.lastWorkout;
+    final plan =
+        last ??
+        state.workouts.where((w) => w.boardId == selected?.id).firstOrNull;
+    final theme = Theme.of(context);
+    final status = state.isAuthenticated ? 'Konto Google' : 'Tryb lokalny';
 
     return Scaffold(
       body: SafeArea(
-        child: CustomScrollView(
-          slivers: [
-            SliverPadding(
-              padding: const EdgeInsets.fromLTRB(20, 18, 20, 26),
-              sliver: SliverList.list(
-                children: [
-                  Row(
-                    children: [
-                      Container(
-                        width: 44,
-                        height: 44,
-                        decoration: BoxDecoration(
-                          color: Theme.of(context).colorScheme.primaryContainer,
-                          borderRadius: BorderRadius.circular(15),
-                        ),
-                        child: Icon(
-                          Icons.terrain_rounded,
-                          color: Theme.of(context)
-                              .colorScheme
-                              .onPrimaryContainer,
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              'CHWYTAK',
-                              style: Theme.of(context).textTheme.titleLarge
-                                  ?.copyWith(letterSpacing: 1.2),
-                            ),
-                            Text(
-                              today,
-                              style: Theme.of(context).textTheme.bodySmall,
-                            ),
-                          ],
-                        ),
-                      ),
-                      IconButton.filledTonal(
-                        onPressed: () => context.go('/profile'),
-                        icon: const Icon(Icons.person_outline_rounded),
-                        tooltip: 'Profil',
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 22),
-                  Text(
-                    'Cześć, gotowy na trening?',
-                    style: Theme.of(context).textTheme.headlineMedium,
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    'Wybierz zapisany plan i przejdź przez jego serie. Plan jest dostępny również bez internetu.',
-                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(18, 12, 18, 24),
+          children: [
+            Row(
+              children: [
+                Icon(
+                  Icons.terrain_rounded,
+                  size: 34,
+                  color: theme.colorScheme.primary,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'CHWYTAK',
+                    style: theme.textTheme.titleLarge?.copyWith(
+                      fontWeight: FontWeight.w900,
+                      fontStyle: FontStyle.italic,
+                      letterSpacing: .6,
                     ),
                   ),
-                  const SizedBox(height: 20),
-                  _HeroCard(
-                    active: lastWorkout != null,
-                    title: lastWorkout != null
-                        ? 'Ostatnio używany plan'
-                        : 'Zacznij od dobrego planu',
-                    subtitle: lastWorkout != null ? lastWorkout.name : 'Wybierz gotowy plan lub przygotuj własny trening na Beastmaker 1000 albo 2000.',
-                    buttonLabel: lastWorkout != null
-                        ? 'OTWÓRZ OSTATNI PLAN'
-                        : 'ZOBACZ TRENINGI',
-                    onPressed: () {
-                      if (lastWorkout != null) {
-                        context.push('/workouts/${lastWorkout.id}');
-                      } else {
-                        context.go('/workouts');
-                      }
-                    },
-                  ),
-                  const SizedBox(height: 16),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: _StatCard(
-                          icon: Icons.fitness_center_rounded,
-                          value: '${state.workouts.length}',
-                          label: 'Plany lokalne',
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: _StatCard(
-                          icon: Icons.check_circle_outline_rounded,
-                          value: '${state.history.length}',
-                          label: 'Wykonane treningi',
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: _StatCard(
-                          icon: Icons.sync_rounded,
-                          value: '${state.pendingSyncCount}',
-                          label: 'Do synchronizacji',
-                        ),
-                      ),
-                    ],
-                  ),
-                  if (state.conflictSyncCount > 0) ...[
-                    const SizedBox(height: 12),
-                    Card(
-                      child: ListTile(
-                        leading: Icon(
-                          Icons.warning_amber_rounded,
-                          color: Theme.of(context).colorScheme.error,
-                        ),
-                        title: Text(
-                          'Konflikty synchronizacji: ${state.conflictSyncCount}',
-                        ),
-                        subtitle: const Text(
-                          'Rozwiąż je w profilu, aby wysłać lokalne zmiany.',
-                        ),
-                        trailing: const Icon(Icons.chevron_right_rounded),
-                        onTap: () => context.go('/profile'),
-                      ),
-                    ),
-                  ],
-                  const SizedBox(height: 26),
-                  SectionHeader(
-                    title: 'Polecany trening',
-                    actionLabel: 'Wszystkie',
-                    onAction: () => context.go('/workouts'),
-                  ),
-                  const SizedBox(height: 12),
-                  if (featured != null)
-                    _FeaturedWorkoutCard(
-                      workout: featured,
-                      onTap: () => context.push('/workouts/${featured.id}'),
-                    )
-                  else
-                    OutlinedButton.icon(
-                      onPressed: () => context.go('/workouts/new'),
-                      icon: const Icon(Icons.add_rounded),
-                      label: const Text('Utwórz pierwszy trening'),
-                    ),
-                  const SizedBox(height: 26),
-                  SectionHeader(
-                    title: 'Twój sprzęt',
-                    actionLabel: 'Katalog',
-                    onAction: () => context.go('/boards'),
-                  ),
-                  const SizedBox(height: 12),
-                  _BoardShortcut(
-                    name:
-                        state.boardById(state.selectedBoardId)?.name ??
-                        'Wybierz chwytotablicę',
-                    manufacturer:
-                        state.boardById(state.selectedBoardId)?.manufacturer ??
-                        'Katalog modeli',
-                    onTap: () => context.go('/boards'),
-                  ),
-                  const SizedBox(height: 10),
-                  OutlinedButton.icon(
+                ),
+                if (state.isAuthenticated)
+                  IconButton(
+                    tooltip: 'Odśwież plany i tablice',
                     onPressed: state.isRefreshing
                         ? null
-                        : controller.refreshFromApi,
+                        : () async {
+                            try {
+                              await ref
+                                  .read(appControllerProvider.notifier)
+                                  .refreshFromApi();
+                            } catch (_) {
+                              if (context.mounted) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  const SnackBar(
+                                    content: Text(
+                                      'Nie udało się odświeżyć wszystkich danych. Spróbuj ponownie.',
+                                    ),
+                                  ),
+                                );
+                              }
+                            }
+                          },
                     icon: state.isRefreshing
-                        ? const SizedBox(
-                            width: 16,
-                            height: 16,
+                        ? const SizedBox.square(
+                            dimension: 20,
                             child: CircularProgressIndicator(strokeWidth: 2),
                           )
                         : const Icon(Icons.refresh_rounded),
-                    label: Text(
-                      state.isRefreshing
-                          ? 'Odświeżanie…'
-                          : 'Odśwież katalog i plany z backendu',
-                    ),
                   ),
-                  const SizedBox(height: 28),
-                ],
+                IconButton(
+                  tooltip: '$status • Profil',
+                  onPressed: () => context.go('/profile'),
+                  icon: Icon(
+                    state.isAuthenticated
+                        ? Icons.person_rounded
+                        : Icons.account_circle_outlined,
+                    size: 28,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            Text(
+              DateFormat('EEEE, d MMMM', 'pl_PL').format(today),
+              style: theme.textTheme.bodyMedium?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
               ),
             ),
+            const SizedBox(height: 4),
+            Text('Twój trening', style: theme.textTheme.headlineLarge),
+            const SizedBox(height: 18),
+            if (plan != null) ...[
+              Reveal(
+                child: _PlanCard(
+                  plan: plan,
+                  board: state.boardById(plan.boardId),
+                  last: last != null,
+                ),
+              ),
+              const SizedBox(height: 12),
+            ],
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: () => context.go('/workouts'),
+                    icon: const Icon(Icons.view_list_outlined),
+                    label: const Text('Wszystkie plany'),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: () => context.push('/workouts/new'),
+                    icon: const Icon(Icons.add_rounded),
+                    label: const Text('Nowy plan'),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 20),
+            Reveal(
+              delay: const Duration(milliseconds: 65),
+              child: TrainingWeek(
+                executions: state.executions,
+                today: today,
+                onTap: () => context.go('/progress'),
+              ),
+            ),
+            if (state.conflictSyncCount > 0)
+              ListTile(
+                leading: Icon(
+                  Icons.warning_amber_rounded,
+                  color: theme.colorScheme.error,
+                ),
+                title: Text(
+                  'Konflikty synchronizacji (${state.conflictSyncCount})',
+                ),
+                subtitle: const Text('Wybierz wersję planu w profilu.'),
+                onTap: () => context.go('/profile'),
+              ),
+            const SizedBox(height: 12),
+            SectionHeader(
+              title: 'Moja tablica',
+              actionLabel: 'Zmień',
+              onAction: () => context.go('/boards'),
+            ),
+            if (selected != null)
+              Reveal(
+                delay: const Duration(milliseconds: 120),
+                child: Card(
+                  clipBehavior: Clip.antiAlias,
+                  child: InkWell(
+                    onTap: () => context.push('/boards/${selected.id}'),
+                    child: Padding(
+                      padding: const EdgeInsets.all(14),
+                      child: Row(
+                        children: [
+                          SizedBox(
+                            width: 112,
+                            child: BoardMap(board: selected),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Text(
+                              selected.name,
+                              style: theme.textTheme.titleMedium,
+                            ),
+                          ),
+                          const Icon(Icons.chevron_right_rounded),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
           ],
         ),
       ),
@@ -206,172 +193,124 @@ class HomeScreen extends ConsumerWidget {
   }
 }
 
-class _HeroCard extends StatelessWidget {
-  const _HeroCard({
-    required this.active,
-    required this.title,
-    required this.subtitle,
-    required this.buttonLabel,
-    required this.onPressed,
+class _PlanCard extends StatelessWidget {
+  const _PlanCard({
+    required this.plan,
+    required this.board,
+    required this.last,
   });
-  final bool active;
-  final String title;
-  final String subtitle;
-  final String buttonLabel;
-  final VoidCallback onPressed;
+  final WorkoutTemplate plan;
+  final BoardDefinition? board;
+  final bool last;
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return Container(
-      padding: const EdgeInsets.all(22),
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: Theme.of(context).brightness == Brightness.dark
-              ? const [Color(0xFF244438), Color(0xFF192A2E)]
-              : const [Color(0xFFDBF2E5), Color(0xFFC5E7D7)],
+    final sets = plan.exercises.fold(0, (sum, e) => sum + e.sets);
+    void open() => context.push('/workouts/${plan.id}');
+    return Material(
+      color: const Color(0xFF202527),
+      borderRadius: BorderRadius.circular(22),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: open,
+        child: CustomPaint(
+          painter: const _Contours(),
+          child: Padding(
+            padding: const EdgeInsets.all(20),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Caption(
+                  last ? 'Ostatni plan' : 'Na Twoją tablicę',
+                  color: AppTheme.accent,
+                ),
+                const SizedBox(height: 10),
+                Text(
+                  plan.name,
+                  style: Theme.of(context).textTheme.headlineMedium
+                      ?.copyWith(color: Colors.white, fontSize: 30),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  [
+                    if (board != null) board!.name,
+                    levelLabel(plan.level.name),
+                  ].join('  ·  '),
+                  style: const TextStyle(color: Color(0xFFDBDEDC)),
+                ),
+                const SizedBox(height: 18),
+                Wrap(
+                  spacing: 18,
+                  runSpacing: 6,
+                  children: [
+                    _Fact(Icons.timer_outlined, '${plan.estimatedMinutes} min'),
+                    _Fact(Icons.layers_outlined, setsLabel(sets)),
+                    _Fact(
+                      Icons.repeat_rounded,
+                      '${plan.exercises.fold(0, (sum, e) => sum + e.sets * e.reps)} powt.',
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 20),
+                FilledButton.icon(
+                  onPressed: open,
+                  label: const Text('Zobacz plan'),
+                  icon: const Icon(Icons.arrow_forward_rounded),
+                  iconAlignment: IconAlignment.end,
+                ),
+              ],
+            ),
+          ),
         ),
-        borderRadius: BorderRadius.circular(25),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Icon(
-            active ? Icons.history_rounded : Icons.sports_gymnastics_rounded,
-            size: 30,
-            color: scheme.primary,
-          ),
-          const SizedBox(height: 16),
-          Text(
-            title,
-            style: Theme.of(context).textTheme.headlineMedium
-                ?.copyWith(color: const Color(0xFF143A2B)),
-          ),
-          const SizedBox(height: 7),
-          Text(
-            subtitle,
-            style: Theme.of(context).textTheme.bodyMedium
-                ?.copyWith(color: const Color(0xFF315747)),
-          ),
-          const SizedBox(height: 18),
-          FilledButton.icon(
-            onPressed: onPressed,
-            icon: Icon(
-              active ? Icons.play_arrow_rounded : Icons.arrow_forward_rounded,
-            ),
-            label: Text(buttonLabel),
-            style: FilledButton.styleFrom(
-              backgroundColor: const Color(0xFF1D5B43),
-              foregroundColor: Colors.white,
-            ),
-          ),
-        ],
       ),
     );
   }
 }
 
-class _StatCard extends StatelessWidget {
-  const _StatCard({
-    required this.icon,
-    required this.value,
-    required this.label,
-  });
+class _Fact extends StatelessWidget {
+  const _Fact(this.icon, this.value);
   final IconData icon;
   final String value;
-  final String label;
   @override
-  Widget build(BuildContext context) => Card(
-    child: Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 14),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Icon(icon, color: Theme.of(context).colorScheme.primary, size: 19),
-          const SizedBox(height: 10),
-          Text(value, style: Theme.of(context).textTheme.titleLarge),
-          const SizedBox(height: 2),
-          Text(
-            label,
-            style: Theme.of(context).textTheme.bodySmall,
-            maxLines: 2,
-          ),
-        ],
-      ),
-    ),
-  );
-}
-
-class _FeaturedWorkoutCard extends StatelessWidget {
-  const _FeaturedWorkoutCard({required this.workout, required this.onTap});
-  final WorkoutTemplate workout;
-  final VoidCallback onTap;
-  @override
-  Widget build(BuildContext context) => Card(
-    child: InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(22),
-      child: Padding(
-        padding: const EdgeInsets.all(17),
-        child: Row(
-          children: [
-            Container(
-              width: 54,
-              height: 54,
-              decoration: BoxDecoration(
-                color: Theme.of(context).colorScheme.primaryContainer,
-                borderRadius: BorderRadius.circular(17),
-              ),
-              child: Icon(
-                Icons.fitness_center_rounded,
-                color: Theme.of(context).colorScheme.primary,
-                size: 25,
-              ),
-            ),
-            const SizedBox(width: 13),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    workout.name,
-                    style: Theme.of(context).textTheme.titleMedium,
-                  ),
-                  const SizedBox(height: 3),
-                  Text(
-                    '${workout.estimatedMinutes} min · ${workout.exerciseCount} serii/ćwiczeń',
-                    style: Theme.of(context).textTheme.bodySmall,
-                  ),
-                ],
-              ),
-            ),
-            const Icon(Icons.chevron_right_rounded),
-          ],
+  Widget build(BuildContext context) => Row(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      Icon(icon, size: 18, color: AppTheme.accent),
+      const SizedBox(width: 5),
+      Text(
+        value,
+        style: const TextStyle(
+          color: Colors.white,
+          fontWeight: FontWeight.w700,
         ),
       ),
-    ),
+    ],
   );
 }
 
-class _BoardShortcut extends StatelessWidget {
-  const _BoardShortcut({
-    required this.name,
-    required this.manufacturer,
-    required this.onTap,
-  });
-  final String name;
-  final String manufacturer;
-  final VoidCallback onTap;
+/// Elevation contours stay on the trailing edge behind the plan title.
+class _Contours extends CustomPainter {
+  const _Contours();
   @override
-  Widget build(BuildContext context) => Card(
-    child: ListTile(
-      onTap: onTap,
-      leading: const CircleAvatar(child: Icon(Icons.grid_view_rounded)),
-      title: Text(name),
-      subtitle: Text(manufacturer),
-      trailing: const Icon(Icons.chevron_right_rounded),
-    ),
-  );
+  void paint(Canvas canvas, Size size) {
+    canvas.translate(size.width, 0);
+    final line = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.2;
+    for (var i = 0; i < 20; i++) {
+      final d = i * 9.0;
+      line.color = AppTheme.accent.withValues(alpha: .28 - i * .013);
+      canvas.drawPath(
+        Path()
+          ..moveTo(-42 - d, -10)
+          ..cubicTo(-52 - d, 50, -5 - d, 21, -25 - d, 75)
+          ..cubicTo(-40 - d, 126, 30 - d, 110, 44 - d * .45, 150 + d * .35)
+          ..quadraticBezierTo(36 - d * .5, 205 + d * .2, 64, 200 + d * .45),
+        line,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(_Contours oldDelegate) => false;
 }

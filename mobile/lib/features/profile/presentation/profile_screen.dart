@@ -176,7 +176,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                     child: Icon(
                       Icons.person_rounded,
                       size: 29,
-                      color: Theme.of(context).colorScheme.primary,
+                      color: Theme.of(context).colorScheme.onPrimaryContainer,
                     ),
                   ),
                   const SizedBox(width: 14),
@@ -191,9 +191,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                           style: Theme.of(context).textTheme.titleMedium,
                         ),
                         Text(
-                          state.isAuthenticated
-                              ? 'Zalogowano do Chwytaka'
-                              : 'Plany i historia dostępne lokalnie',
+                          state.isAuthenticated ? 'Zalogowano do Chwytaka' : 'Plany i historia są na tym urządzeniu. Zaloguj się, by je synchronizować.',
                           style: Theme.of(context).textTheme.bodySmall,
                         ),
                       ],
@@ -208,162 +206,103 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
               ),
             ),
           ),
-          const SizedBox(height: 24),
-          Text('Konto', style: Theme.of(context).textTheme.titleLarge),
-          const SizedBox(height: 10),
+          const SizedBox(height: 12),
           if (!state.isAuthenticated)
-            OutlinedButton.icon(
+            FilledButton.icon(
               onPressed: _startGoogleLogin,
-              icon: const Icon(Icons.g_mobiledata_rounded, size: 28),
-              label: const Text('ZALOGUJ PRZEZ GOOGLE'),
-              style: OutlinedButton.styleFrom(
-                minimumSize: const Size.fromHeight(50),
-              ),
+              icon: const Icon(Icons.login_rounded),
+              label: const Text('Zaloguj przez Google'),
             )
-          else
-            OutlinedButton.icon(
-              onPressed: _signOut,
-              icon: const Icon(Icons.logout_rounded),
-              label: const Text('WYLOGUJ'),
-              style: OutlinedButton.styleFrom(
-                minimumSize: const Size.fromHeight(50),
+          else ...[
+            FilledButton.icon(
+              onPressed: _syncing || state.isRefreshing ? null : _synchronize,
+              icon: const Icon(Icons.sync_rounded),
+              label: Text(
+                _syncing || state.isRefreshing
+                    ? 'Synchronizowanie…'
+                    : 'Synchronizuj teraz',
               ),
             ),
+            TextButton(onPressed: _signOut, child: const Text('Wyloguj się')),
+          ],
           const SizedBox(height: 24),
           Text('Wygląd', style: Theme.of(context).textTheme.titleLarge),
           const SizedBox(height: 10),
+          Wrap(
+            spacing: 8,
+            children: [
+              for (final mode in ThemeMode.values)
+                ChoiceChip(
+                  label: Text(switch (mode) {
+                    ThemeMode.system => 'System',
+                    ThemeMode.light => 'Jasny',
+                    ThemeMode.dark => 'Ciemny',
+                  }),
+                  selected: state.themeMode == mode,
+                  showCheckmark: false,
+                  onSelected: (_) => controller.setThemeMode(mode),
+                ),
+            ],
+          ),
+          const SizedBox(height: 18),
           Card(
-            child: Padding(
-              padding: const EdgeInsets.all(14),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Motyw aplikacji',
-                    style: Theme.of(context).textTheme.titleMedium,
+            child: ExpansionTile(
+              title: const Text('Diagnostyka połączenia'),
+              leading: const Icon(Icons.wifi_tethering_rounded),
+              childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+              expandedCrossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Adres API',
+                  style: Theme.of(context).textTheme.labelLarge,
+                ),
+                const SizedBox(height: 4),
+                SelectableText(
+                  AppConfig.apiBaseUrl,
+                  style: Theme.of(context).textTheme.bodyMedium,
+                ),
+                const SizedBox(height: 12),
+                SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton.icon(
+                    onPressed: _checkingBackend ? null : _checkBackend,
+                    icon: _checkingBackend
+                        ? const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.wifi_tethering_rounded),
+                    label: Text(
+                      _checkingBackend ? 'Sprawdzanie…' : 'Sprawdź połączenie',
+                    ),
                   ),
-                  const SizedBox(height: 10),
-                  SegmentedButton<ThemeMode>(
-                    segments: const [
-                      ButtonSegment(
-                        value: ThemeMode.system,
-                        icon: Icon(Icons.brightness_auto_rounded),
-                        label: Text('System'),
+                ),
+                if (_healthResult != null) ...[
+                  const SizedBox(height: 9),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Icon(
+                        _healthResult!.isHealthy
+                            ? Icons.check_circle_rounded
+                            : Icons.error_outline_rounded,
+                        color: _healthResult!.isHealthy
+                            ? Theme.of(context).colorScheme.primary
+                            : Theme.of(context).colorScheme.error,
+                        size: 18,
                       ),
-                      ButtonSegment(
-                        value: ThemeMode.light,
-                        icon: Icon(Icons.light_mode_outlined),
-                        label: Text('Jasny'),
-                      ),
-                      ButtonSegment(
-                        value: ThemeMode.dark,
-                        icon: Icon(Icons.dark_mode_outlined),
-                        label: Text('Ciemny'),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          _healthResult!.message,
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
                       ),
                     ],
-                    selected: {state.themeMode},
-                    onSelectionChanged: (selection) =>
-                        controller.setThemeMode(selection.first),
                   ),
                 ],
-              ),
-            ),
-          ),
-          const SizedBox(height: 24),
-          Text(
-            'Połączenie z backendem',
-            style: Theme.of(context).textTheme.titleLarge,
-          ),
-          const SizedBox(height: 10),
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(15),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Adres API',
-                    style: Theme.of(context).textTheme.labelLarge,
-                  ),
-                  const SizedBox(height: 4),
-                  SelectableText(
-                    AppConfig.apiBaseUrl,
-                    style: Theme.of(context).textTheme.bodyMedium,
-                  ),
-                  const SizedBox(height: 12),
-                  SizedBox(
-                    width: double.infinity,
-                    child: OutlinedButton.icon(
-                      onPressed: _checkingBackend ? null : _checkBackend,
-                      icon: _checkingBackend
-                          ? const SizedBox(
-                              width: 16,
-                              height: 16,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
-                          : const Icon(Icons.wifi_tethering_rounded),
-                      label: Text(
-                        _checkingBackend
-                            ? 'Sprawdzanie…'
-                            : 'SPRAWDŹ POŁĄCZENIE',
-                      ),
-                    ),
-                  ),
-                  if (_healthResult != null) ...[
-                    const SizedBox(height: 9),
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Icon(
-                          _healthResult!.isHealthy
-                              ? Icons.check_circle_rounded
-                              : Icons.error_outline_rounded,
-                          color: _healthResult!.isHealthy
-                              ? Colors.green
-                              : Theme.of(context).colorScheme.error,
-                          size: 18,
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                            _healthResult!.message,
-                            style: Theme.of(context).textTheme.bodySmall,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
-                  const SizedBox(height: 12),
-                  SizedBox(
-                    width: double.infinity,
-                    child: FilledButton.icon(
-                      onPressed: _syncing
-                          ? null
-                          : state.isAuthenticated
-                          ? _synchronize
-                          : _startGoogleLogin,
-                      icon: _syncing
-                          ? const SizedBox(
-                              width: 16,
-                              height: 16,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
-                          : Icon(
-                              state.isAuthenticated
-                                  ? Icons.sync_rounded
-                                  : Icons.login_rounded,
-                            ),
-                      label: Text(
-                        _syncing
-                            ? 'Synchronizowanie…'
-                            : state.isAuthenticated
-                            ? 'SYNCHRONIZUJ TERAZ'
-                            : 'ZALOGUJ I SYNCHRONIZUJ',
-                      ),
-                    ),
-                  ),
-                ],
-              ),
+              ],
             ),
           ),
           const SizedBox(height: 24),
@@ -414,7 +353,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                       child: CircularProgressIndicator(strokeWidth: 2),
                     )
                   : const Icon(Icons.rule_rounded),
-              label: const Text('ROZWIĄŻ KONFLIKTY PLANÓW'),
+              label: const Text('Rozwiąż konflikty planów'),
             ),
           ],
           const SizedBox(height: 24),

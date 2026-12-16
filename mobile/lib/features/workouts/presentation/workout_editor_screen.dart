@@ -7,6 +7,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../../app/providers.dart';
+import '../../../core/utils/formatters.dart';
+import '../../../core/widgets/training_ui.dart';
 import '../../boards/widgets/board_map.dart';
 import '../domain/models.dart';
 
@@ -261,7 +263,30 @@ class _WorkoutEditorScreenState extends ConsumerState<WorkoutEditorScreen> {
     _scheduleDraftSave();
   }
 
-  void _changeBoard(String boardId) {
+  Future<void> _changeBoard(String? boardId) async {
+    if (boardId == null || boardId == _boardId) return;
+    if (_exercises.any((exercise) => exercise.allSelectedHoldIds.isNotEmpty)) {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (dialog) => AlertDialog(
+          title: const Text('Zmienić tablicę?'),
+          content: const Text(
+            'Zmiana tablicy usunie wybrane chwyty i ustawienia palców ze wszystkich ćwiczeń w tym planie.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialog, false),
+              child: const Text('Anuluj'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialog, true),
+              child: const Text('Zmień tablicę'),
+            ),
+          ],
+        ),
+      );
+      if (!mounted || confirmed != true) return;
+    }
     setState(() {
       _boardId = boardId;
       for (final exercise in _exercises) {
@@ -450,7 +475,7 @@ class _WorkoutEditorScreenState extends ConsumerState<WorkoutEditorScreen> {
           }).length;
           if (activeCount > 1) {
             _showValidationError(
-              'Ćwiczenie ${index + 1}, seria ${setIndex + 1}: backend obsługuje jeden chwyt na rękę. Wybierz jeden chwyt dla lewej i jeden dla prawej ręki.',
+              'Ćwiczenie ${index + 1}, seria ${setIndex + 1}: wybierz najwyżej jeden chwyt na każdą rękę.',
             );
             exercise.forceExpand();
             exercise.activeSetIndex = setIndex;
@@ -488,7 +513,8 @@ class _WorkoutEditorScreenState extends ConsumerState<WorkoutEditorScreen> {
     final saved = WorkoutTemplate(
       id: existing?.id ?? _uuid.v4(),
       name: _nameController.text.trim(),
-      subtitle: '${exercises.length} ćwiczeń · Własny plan treningowy',
+      subtitle:
+          "${countLabel(exercises.length, 'ćwiczenie', 'ćwiczenia', 'ćwiczeń')} · Własny plan treningowy",
       description: _descriptionController.text.trim(),
       level: _level,
       goal: existing?.goal ?? 'Własny cel treningowy',
@@ -516,42 +542,59 @@ class _WorkoutEditorScreenState extends ConsumerState<WorkoutEditorScreen> {
     }
   }
 
+  Widget _holdSelection(
+    BoardDefinition board,
+    _ExerciseDraft draft,
+    Set<String> selected,
+  ) {
+    void toggle(HoldDefinition hold) =>
+        setState(() => _toggleHold(draft, hold.id, selected));
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        BoardMap(board: board, selectedHoldIds: selected, onHoldTap: toggle),
+        ExpansionTile(
+          tilePadding: EdgeInsets.zero,
+          leading: const Icon(Icons.list_alt_rounded),
+          title: const Text('Wybierz z listy'),
+          subtitle: Text('Wybrane chwyty (${selected.length})'),
+          children: [
+            for (final hold in board.holds)
+              CheckboxListTile(
+                contentPadding: EdgeInsets.zero,
+                value: selected.contains(hold.id),
+                onChanged: (_) => toggle(hold),
+                title: Text(hold.label),
+              ),
+          ],
+        ),
+        Wrap(
+          spacing: 6,
+          children: [
+            for (final hold in board.holds.where(
+              (h) => selected.contains(h.id),
+            ))
+              InputChip(
+                label: Text(hold.label, overflow: TextOverflow.ellipsis),
+                onDeleted: () => toggle(hold),
+              ),
+          ],
+        ),
+      ],
+    );
+  }
+
   Widget _buildHoldPicker(BoardDefinition board, _ExerciseDraft draft) {
     if (!draft.useDifferentHoldsPerSet) {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            'Wybór wspólny – te chwyty będą używane we wszystkich seriach.',
+            'Dotknij chwytów na zdjęciu. Wybór obejmie wszystkie serie.',
             style: Theme.of(context).textTheme.bodySmall,
           ),
           const SizedBox(height: 8),
-          BoardMap(
-            board: board,
-            selectedHoldIds: draft.selectedHoldIds,
-            onHoldTap: (hold) => setState(() {
-              _toggleHold(draft, hold.id, draft.selectedHoldIds);
-            }),
-          ),
-          const SizedBox(height: 6),
-          Text('Wybrane chwyty: ${draft.selectedHoldIds.length}'),
-          const SizedBox(height: 6),
-          Wrap(
-            spacing: 6,
-            runSpacing: 6,
-            children: board.holds
-                .where((hold) => draft.selectedHoldIds.contains(hold.id))
-                .map(
-                  (hold) => InputChip(
-                    label: Text(hold.label),
-                    onDeleted: () => setState(() {
-                      draft.selectedHoldIds.remove(hold.id);
-                      _scheduleDraftSave();
-                    }),
-                  ),
-                )
-                .toList(),
-          ),
+          _holdSelection(board, draft, draft.selectedHoldIds),
         ],
       );
     }
@@ -588,6 +631,7 @@ class _WorkoutEditorScreenState extends ConsumerState<WorkoutEditorScreen> {
         ),
         const SizedBox(height: 8),
         DropdownButtonFormField<String>(
+          isExpanded: true,
           key: ValueKey('grip-${draft.id}-${draft.activeSetIndex}'),
           initialValue: draft.gripTypesPerSet[draft.activeSetIndex],
           decoration: const InputDecoration(
@@ -626,32 +670,7 @@ class _WorkoutEditorScreenState extends ConsumerState<WorkoutEditorScreen> {
           style: Theme.of(context).textTheme.titleSmall,
         ),
         const SizedBox(height: 8),
-        BoardMap(
-          board: board,
-          selectedHoldIds: activeHolds,
-          onHoldTap: (hold) => setState(() {
-            _toggleHold(draft, hold.id, activeHolds);
-          }),
-        ),
-        const SizedBox(height: 6),
-        Text('Wybrane chwyty: ${activeHolds.length}'),
-        const SizedBox(height: 6),
-        Wrap(
-          spacing: 6,
-          runSpacing: 6,
-          children: board.holds
-              .where((hold) => activeHolds.contains(hold.id))
-              .map(
-                (hold) => InputChip(
-                  label: Text(hold.label),
-                  onDeleted: () => setState(() {
-                    activeHolds.remove(hold.id);
-                    _scheduleDraftSave();
-                  }),
-                ),
-              )
-              .toList(),
-        ),
+        _holdSelection(board, draft, activeHolds),
         Align(
           alignment: Alignment.centerLeft,
           child: TextButton.icon(
@@ -710,6 +729,7 @@ class _WorkoutEditorScreenState extends ConsumerState<WorkoutEditorScreen> {
         ...selectedHolds.map((hold) {
           draft.assignmentFor(hold.id);
           return Card(
+            color: Theme.of(context).colorScheme.surfaceContainerHighest,
             margin: const EdgeInsets.only(bottom: 8),
             child: Padding(
               padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
@@ -815,7 +835,8 @@ class _WorkoutEditorScreenState extends ConsumerState<WorkoutEditorScreen> {
         ),
         maintainState: true,
         initiallyExpanded: draft.expanded,
-        onExpansionChanged: (expanded) => draft.expanded = expanded,
+        onExpansionChanged: (expanded) =>
+            setState(() => draft.expanded = expanded),
         leading: CircleAvatar(child: Text('${index + 1}')),
         title: Text(
           draft.nameController.text.trim().isEmpty
@@ -825,7 +846,7 @@ class _WorkoutEditorScreenState extends ConsumerState<WorkoutEditorScreen> {
           overflow: TextOverflow.ellipsis,
         ),
         subtitle: Text(
-          '${draft.setCount} serii · ${draft.repsController.text} powt. · ${draft.hangController.text} s zwisu',
+          '${setsLabel(draft.setCount)} · ${draft.repsController.text} powt. · ${draft.hangController.text} s zwisu',
         ),
         trailing: Row(
           mainAxisSize: MainAxisSize.min,
@@ -836,7 +857,11 @@ class _WorkoutEditorScreenState extends ConsumerState<WorkoutEditorScreen> {
                 onPressed: () => _removeExercise(index),
                 icon: const Icon(Icons.delete_outline_rounded),
               ),
-            const Icon(Icons.expand_more_rounded),
+            Icon(
+              draft.expanded
+                  ? Icons.expand_less_rounded
+                  : Icons.expand_more_rounded,
+            ),
           ],
         ),
         childrenPadding: const EdgeInsets.fromLTRB(14, 0, 14, 16),
@@ -861,16 +886,15 @@ class _WorkoutEditorScreenState extends ConsumerState<WorkoutEditorScreen> {
             decoration: const InputDecoration(labelText: 'Opis / instrukcja'),
             onChanged: (_) => _scheduleDraftSave(),
           ),
-          const SizedBox(height: 10),
-          Text(
-            'Nagranie jest przypisywane do wersji całego planu w panelu administracyjnym. Aplikacja odtwarza je z krótkotrwałego adresu Cloudflare R2 — tutaj nie wpisuje się UID ani sekretów.',
-            style: Theme.of(context).textTheme.bodySmall?.copyWith(
-              color: Theme.of(context).colorScheme.onSurfaceVariant,
-            ),
+          const SizedBox(height: 16),
+          const Align(
+            alignment: Alignment.centerLeft,
+            child: Caption('Parametry'),
           ),
-          const SizedBox(height: 10),
+          const SizedBox(height: 12),
           if (!draft.useDifferentHoldsPerSet) ...[
             DropdownButtonFormField<String>(
+              isExpanded: true,
               initialValue: draft.gripType,
               decoration: const InputDecoration(labelText: 'Technika chwytu'),
               items: _gripOptions.entries
@@ -914,7 +938,7 @@ class _WorkoutEditorScreenState extends ConsumerState<WorkoutEditorScreen> {
                   min: 1,
                   max: 30,
                   validator: _validateInt,
-                  onChanged: (_) => _scheduleDraftSave(),
+                  onChanged: (_) => setState(_scheduleDraftSave),
                 ),
               ),
             ],
@@ -929,7 +953,7 @@ class _WorkoutEditorScreenState extends ConsumerState<WorkoutEditorScreen> {
                   min: 1,
                   max: 60,
                   validator: _validateInt,
-                  onChanged: (_) => _scheduleDraftSave(),
+                  onChanged: (_) => setState(_scheduleDraftSave),
                 ),
               ),
               const SizedBox(width: 9),
@@ -980,7 +1004,7 @@ class _WorkoutEditorScreenState extends ConsumerState<WorkoutEditorScreen> {
               draft.togglePerSetMode(enabled);
               _scheduleDraftSave();
             }),
-            title: const Text('Indywidualne ustawienia każdej serii'),
+            title: const Text('Różne chwyty w seriach'),
             subtitle: const Text(
               'Osobne chwyty, technika i obciążenie dla serii 1, 2, 3…',
             ),
@@ -1014,10 +1038,18 @@ class _WorkoutEditorScreenState extends ConsumerState<WorkoutEditorScreen> {
           widget.workoutId == null ? 'Nowy trening' : 'Edytuj trening',
         ),
       ),
+      bottomNavigationBar: ActionBar(
+        child: FilledButton.icon(
+          onPressed: _saving ? null : _save,
+          icon: const Icon(Icons.check_rounded),
+          label: Text(_saving ? 'Zapisywanie…' : 'Zapisz plan'),
+        ),
+      ),
       body: Form(
         key: _formKey,
         onChanged: _scheduleDraftSave,
         child: ListView(
+          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
           padding: const EdgeInsets.fromLTRB(20, 8, 20, 28),
           children: [
             if (_requiresBoardRemap) ...[
@@ -1034,10 +1066,7 @@ class _WorkoutEditorScreenState extends ConsumerState<WorkoutEditorScreen> {
               ),
               const SizedBox(height: 14),
             ],
-            Text(
-              'Podstawowe informacje',
-              style: Theme.of(context).textTheme.titleLarge,
-            ),
+            Text('Twój plan', style: Theme.of(context).textTheme.titleLarge),
             const SizedBox(height: 12),
             TextFormField(
               controller: _nameController,
@@ -1055,6 +1084,7 @@ class _WorkoutEditorScreenState extends ConsumerState<WorkoutEditorScreen> {
             ),
             const SizedBox(height: 10),
             DropdownButtonFormField<WorkoutLevel>(
+              isExpanded: true,
               initialValue: _level,
               decoration: const InputDecoration(labelText: 'Poziom trudności'),
               items: WorkoutLevel.values.map((level) {
@@ -1073,20 +1103,24 @@ class _WorkoutEditorScreenState extends ConsumerState<WorkoutEditorScreen> {
               }),
             ),
             const SizedBox(height: 10),
-            DropdownButtonFormField<String>(
-              initialValue: _boardId,
-              decoration: const InputDecoration(
-                labelText: 'Główna chwytotablica',
+            InputDecorator(
+              decoration: const InputDecoration(labelText: 'Chwytotablica'),
+              child: DropdownButtonHideUnderline(
+                child: DropdownButton<String>(
+                  isDense: true,
+                  isExpanded: true,
+                  value: _boardId,
+                  items: state.boards
+                      .map(
+                        (board) => DropdownMenuItem(
+                          value: board.id,
+                          child: Text(board.name),
+                        ),
+                      )
+                      .toList(),
+                  onChanged: _changeBoard,
+                ),
               ),
-              items: state.boards.map((item) {
-                return DropdownMenuItem(
-                  value: item.id,
-                  child: Text('${item.manufacturer} · ${item.name}'),
-                );
-              }).toList(),
-              onChanged: (value) {
-                if (value != null) _changeBoard(value);
-              },
             ),
             const SizedBox(height: 10),
             TextFormField(
@@ -1094,7 +1128,7 @@ class _WorkoutEditorScreenState extends ConsumerState<WorkoutEditorScreen> {
               keyboardType: TextInputType.number,
               decoration: const InputDecoration(
                 labelText: 'Rozgrzewka (s)',
-                helperText: 'Czas przygotowania przed pierwszym ćwiczeniem. 0 wyłącza timer rozgrzewki.',
+                helperText: 'Wpisz 0, aby pominąć rozgrzewkę.',
               ),
               validator: (value) => _validateInt(value, min: 0, max: 3600),
             ),
@@ -1119,27 +1153,6 @@ class _WorkoutEditorScreenState extends ConsumerState<WorkoutEditorScreen> {
               (entry) => Padding(
                 padding: const EdgeInsets.only(bottom: 10),
                 child: _buildExerciseCard(entry.value, entry.key, board),
-              ),
-            ),
-            const SizedBox(height: 12),
-            Container(
-              padding: const EdgeInsets.all(13),
-              decoration: BoxDecoration(
-                color: Theme.of(context).colorScheme.surfaceContainerHighest,
-                borderRadius: BorderRadius.circular(14),
-              ),
-              child: Text(
-                'Możesz tworzyć treningi z kilku ćwiczeń. Każde ćwiczenie ma własne serie, powtórzenia, czasy, technikę i obciążenie. Dodatkowo możesz przypisać inne chwyty do każdej serii.',
-                style: Theme.of(context).textTheme.bodySmall,
-              ),
-            ),
-            const SizedBox(height: 20),
-            FilledButton.icon(
-              onPressed: _saving ? null : _save,
-              icon: const Icon(Icons.save_outlined),
-              label: Text(_saving ? 'Zapisywanie…' : 'ZAPISZ TRENING'),
-              style: FilledButton.styleFrom(
-                minimumSize: const Size.fromHeight(54),
               ),
             ),
           ],

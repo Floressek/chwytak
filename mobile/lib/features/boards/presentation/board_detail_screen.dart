@@ -2,6 +2,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../app/providers.dart';
+import '../../../core/widgets/training_ui.dart';
+import '../../workouts/domain/models.dart';
 import '../widgets/board_map.dart';
 
 class BoardDetailScreen extends ConsumerStatefulWidget {
@@ -27,22 +29,36 @@ class _BoardDetailScreenState extends ConsumerState<BoardDetailScreen> {
     final isSelected = state.selectedBoardId == board.id;
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Mapa chwytotablicy')),
+      appBar: AppBar(title: const Text('Tablica')),
+      bottomNavigationBar: ActionBar(
+        child: FilledButton.icon(
+          onPressed: isSelected
+              ? null
+              : () async {
+                  await ref
+                      .read(appControllerProvider.notifier)
+                      .selectBoard(board.id);
+                  if (context.mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(content: Text('Wybrano ${board.name}.')),
+                    );
+                  }
+                },
+          icon: Icon(
+            isSelected ? Icons.check_rounded : Icons.grid_view_rounded,
+          ),
+          label: Text(
+            isSelected ? 'To Twoja tablica' : 'Ustaw jako moją tablicę',
+          ),
+        ),
+      ),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(20, 8, 20, 28),
         children: [
           Text(board.name, style: Theme.of(context).textTheme.headlineMedium),
-          const SizedBox(height: 4),
+          const SizedBox(height: 6),
           Text(
-            board.manufacturer,
-            style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-              color: Theme.of(context).colorScheme.onSurfaceVariant,
-            ),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            board.description,
-            style: Theme.of(context).textTheme.bodyMedium,
+            board.isVerified ? board.description : 'Położenie chwytów na zdjęciu jest orientacyjne. Sprawdź je na swojej tablicy.',
           ),
           const SizedBox(height: 18),
           Card(
@@ -55,7 +71,7 @@ class _BoardDetailScreenState extends ConsumerState<BoardDetailScreen> {
                     children: [
                       Expanded(
                         child: Text(
-                          'Interaktywna mapa',
+                          'Mapa chwytów',
                           style: Theme.of(context).textTheme.titleMedium,
                         ),
                       ),
@@ -77,7 +93,7 @@ class _BoardDetailScreenState extends ConsumerState<BoardDetailScreen> {
                   ),
                   const SizedBox(height: 8),
                   Text(
-                    'Dotknij zaznaczonego obszaru zdjęcia, aby go podświetlić. Obszary są wstępnie dopasowanymi polami dotykowymi, a nie oficjalnym schematem producenta — przed treningiem sprawdź, czy wskazują właściwy chwyt.',
+                    'Dotknij chwytu na zdjęciu lub na liście, aby go podświetlić.',
                     style: Theme.of(context).textTheme.bodySmall,
                   ),
                 ],
@@ -102,7 +118,16 @@ class _BoardDetailScreenState extends ConsumerState<BoardDetailScreen> {
                     : Theme.of(context).colorScheme.outline,
               ),
               title: Text(hold.label),
-              subtitle: Text(hold.shape.name),
+              subtitle: Text(switch (hold.shape) {
+                HoldShape.edge => 'Krawądka',
+                HoldShape.jug => 'Klamka',
+                HoldShape.pocket => 'Kieszonka',
+                HoldShape.slope => 'Oblak',
+                HoldShape.pinch => 'Ścisk',
+                HoldShape.rail => 'Listwa',
+                HoldShape.unknown => 'Typ nieokreślony',
+              }),
+              selected: _selected.contains(hold.id),
               onTap: () => setState(() {
                 if (!_selected.add(hold.id)) {
                   _selected.remove(hold.id);
@@ -111,24 +136,6 @@ class _BoardDetailScreenState extends ConsumerState<BoardDetailScreen> {
             ),
           ),
           const SizedBox(height: 14),
-          FilledButton.icon(
-            onPressed: () async {
-              await ref
-                  .read(appControllerProvider.notifier)
-                  .selectBoard(board.id);
-              if (context.mounted) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(content: Text('Wybrano ${board.name}.')),
-                );
-              }
-            },
-            icon: Icon(
-              isSelected ? Icons.check_rounded : Icons.grid_view_rounded,
-            ),
-            label: Text(
-              isSelected ? 'AKTUALNIE WYBRANA' : 'USTAW JAKO MOJĄ TABLICĘ',
-            ),
-          ),
         ],
       ),
     );

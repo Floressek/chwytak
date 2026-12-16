@@ -527,3 +527,36 @@ class AppController extends Notifier<AppState> {
     return board.holds.take(2).map((hold) => hold.id).toList();
   }
 }
+
+final favoritePlansProvider = AsyncNotifierProvider<FavoritePlans, Set<String>>(
+  FavoritePlans.new,
+);
+
+/// Local bookmarks use stable workout IDs and do not enter the sync queue.
+class FavoritePlans extends AsyncNotifier<Set<String>> {
+  static const _key = 'favorite_workouts';
+  Future<void> _pending = Future.value();
+
+  @override
+  Future<Set<String>> build() async {
+    final stored = await ref.watch(databaseProvider).getPreference(_key);
+    if (stored == null) return {};
+    return (jsonDecode(stored) as List<Object?>).whereType<String>().toSet();
+  }
+
+  /// Publishes a new selection only after the device has saved it.
+  Future<void> toggle(String id) {
+    // Serialize taps on different cards so one write never drops the previous one.
+    final save = _pending.then((_) async {
+      if (!ref.mounted) return;
+      final next = {...await future};
+      if (!next.add(id)) next.remove(id);
+      await ref
+          .read(databaseProvider)
+          .setPreference(_key, jsonEncode(next.toList()));
+      if (ref.mounted) state = AsyncData(next);
+    });
+    _pending = save.catchError((Object _) {});
+    return save;
+  }
+}

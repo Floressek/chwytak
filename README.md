@@ -4,7 +4,7 @@ Training app for hangboard (fingerboard) workouts: pick a board, see the highlig
 hand, follow the hang/rest timer, watch exercise videos and train together in a live shared session.
 
 This monorepo holds the Python backend (FastAPI + PostgreSQL), the Streamlit administrator panel,
-and a placeholder for the Flutter Android app. Architecture and decisions:
+and the Flutter app for Android and iOS. Architecture and decisions:
 [docs/architecture-decisions.md](docs/architecture-decisions.md).
 Rules for coding agents and contributors: [AGENTS.md](AGENTS.md).
 
@@ -12,7 +12,7 @@ Rules for coding agents and contributors: [AGENTS.md](AGENTS.md).
 | --- | --- |
 | `backend/` | FastAPI API, async SQLAlchemy 2, Alembic migrations, tests, Dockerfile |
 | `admin/` | Streamlit panel: Google sign-in, hold editor, shared workouts and versions |
-| `mobile/` | Placeholder for the Flutter project |
+| `mobile/` | [Flutter app and setup](mobile/README.md), Android and iOS projects, tests |
 | `docs/` | Documentation; `docs/diagrams/` holds `.dot` and `.mmd` sources |
 | `scripts/` | Helper scripts |
 | `.github/workflows/` | `ci.yml` (lint, tests, Sonar, build), `deploy.yml` (Railway) |

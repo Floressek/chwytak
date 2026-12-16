@@ -3,10 +3,13 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../app/providers.dart';
+import '../../../core/utils/formatters.dart';
 import '../../../core/widgets/section_header.dart';
+import '../../../core/widgets/training_ui.dart';
 import '../../boards/widgets/board_map.dart';
 import '../../media/workout_video_player.dart';
 import '../domain/models.dart';
+import 'favorite_button.dart';
 
 class WorkoutDetailScreen extends ConsumerWidget {
   const WorkoutDetailScreen({required this.workoutId, super.key});
@@ -38,9 +41,42 @@ class WorkoutDetailScreen extends ConsumerWidget {
       });
     });
 
+    final canStart =
+        board != null &&
+        !hasUnconfiguredFingerAssignments &&
+        workout.exercises.isNotEmpty;
+    Future<void> configure() async {
+      final target = workout.isSystem
+          ? await controller.copyWorkout(workout.id)
+          : workout;
+      if (target != null && context.mounted) {
+        context.push('/workouts/${target.id}/edit');
+      }
+    }
+
     return Scaffold(
+      bottomNavigationBar: ActionBar(
+        child: FilledButton.icon(
+          onPressed: !canStart
+              ? configure
+              : () async {
+                  await controller.selectWorkout(workout.id);
+                  if (context.mounted) {
+                    context.push('/workouts/${workout.id}/run');
+                  }
+                },
+          icon: Icon(canStart ? Icons.play_arrow_rounded : Icons.edit_outlined),
+          label: Text(
+            canStart
+                ? 'Przejdź do treningu'
+                : workout.isSystem
+                ? 'Skopiuj i uzupełnij'
+                : 'Uzupełnij plan',
+          ),
+        ),
+      ),
       appBar: AppBar(
-        title: const Text('Szczegóły treningu'),
+        title: const Text('Plan treningu'),
         leading: IconButton(
           tooltip: 'Wróć',
           onPressed: () {
@@ -53,6 +89,7 @@ class WorkoutDetailScreen extends ConsumerWidget {
           icon: const Icon(Icons.arrow_back_rounded),
         ),
         actions: [
+          FavoriteButton(workoutId: workout.id),
           if (!workout.isSystem)
             IconButton(
               onPressed: () => context.push('/workouts/${workout.id}/edit'),
@@ -62,247 +99,252 @@ class WorkoutDetailScreen extends ConsumerWidget {
           const SizedBox(width: 6),
         ],
       ),
-      body: ListView(
-        padding: const EdgeInsets.fromLTRB(20, 8, 20, 30),
-        children: [
-          Text(workout.name, style: Theme.of(context).textTheme.headlineMedium),
-          const SizedBox(height: 7),
-          Text(
-            workout.subtitle,
-            style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-              color: Theme.of(context).colorScheme.onSurfaceVariant,
-            ),
-          ),
-          const SizedBox(height: 18),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              _InfoPill(
-                icon: Icons.schedule_outlined,
-                label: 'około ${workout.estimatedMinutes} min',
-              ),
-              _InfoPill(
-                icon: Icons.fitness_center_outlined,
-                label: '${workout.exerciseCount} serii/ćwiczeń',
-              ),
-              if (workout.serverId != null)
-                _InfoPill(
-                  icon: Icons.cloud_done_outlined,
-                  label:
-                      'Wersja ${workout.activeServerVersion ?? workout.serverVersion ?? 1}',
-                ),
-            ],
-          ),
-          const SizedBox(height: 20),
-          if (workout.level == WorkoutLevel.advanced)
-            Container(
-              padding: const EdgeInsets.all(14),
-              decoration: BoxDecoration(
-                color: Theme.of(context).colorScheme.errorContainer,
-                borderRadius: BorderRadius.circular(16),
-              ),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Icon(
-                    Icons.warning_amber_rounded,
-                    color: Theme.of(context).colorScheme.onErrorContainer,
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Text(
-                      'Plan zaawansowany. Wymaga doświadczenia, rozgrzewki i odpowiedniego doboru obciążenia. Nie wykonuj zwisów przez ból.',
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color: Theme.of(context).colorScheme.onErrorContainer,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          if (workout.level == WorkoutLevel.advanced)
-            const SizedBox(height: 18),
-          Text('Cel treningu', style: Theme.of(context).textTheme.titleMedium),
-          const SizedBox(height: 5),
-          Text(workout.goal, style: Theme.of(context).textTheme.bodyMedium),
-          const SizedBox(height: 10),
-          Text(
-            workout.description,
-            style: Theme.of(context).textTheme.bodyMedium,
-          ),
-          const SizedBox(height: 24),
-          const SectionHeader(title: 'Serie i przypisania chwytów'),
-          const SizedBox(height: 12),
-          ...workout.exercises.asMap().entries.map((entry) {
-            final index = entry.key;
-            final exercise = entry.value;
-            return Padding(
-              padding: const EdgeInsets.only(bottom: 10),
-              child: Card(
-                child: Padding(
-                  padding: const EdgeInsets.all(15),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        '${index + 1}. ${exercise.name}',
-                        style: Theme.of(context).textTheme.titleMedium,
-                      ),
-                      const SizedBox(height: 5),
-                      Text(
-                        exercise.description,
-                        style: Theme.of(context).textTheme.bodySmall,
-                      ),
-                      const SizedBox(height: 9),
-                      Wrap(
-                        spacing: 7,
-                        runSpacing: 7,
-                        children: [
-                          _TinyTag('${exercise.reps} powtórzeń'),
-                          _TinyTag('${exercise.hangSeconds} s zwisu'),
-                          _TinyTag('${exercise.restSeconds} s odpoczynku'),
-                          _TinyTag(
-                            '${exercise.setRestSeconds} s między seriami',
-                          ),
-                        ],
-                      ),
-                      if (exercise.holdAssignments.isNotEmpty) ...[
-                        const SizedBox(height: 10),
-                        Text(
-                          'Palce i ręce',
-                          style: Theme.of(context).textTheme.labelLarge,
-                        ),
-                        const SizedBox(height: 4),
-                        ...exercise.holdAssignments.map((assignment) {
-                          final hold = board?.holds
-                              .where((item) => item.id == assignment.holdId)
-                              .firstOrNull;
-                          final left = assignment.leftHand.enabled
-                              ? assignment.leftHand.fingers
-                                    .map(_fingerLabel)
-                                    .join(', ')
-                              : 'wyłączona';
-                          final right = assignment.rightHand.enabled
-                              ? assignment.rightHand.fingers
-                                    .map(_fingerLabel)
-                                    .join(', ')
-                              : 'wyłączona';
-                          return Padding(
-                            padding: const EdgeInsets.only(top: 3),
-                            child: Text(
-                              '${hold?.label ?? assignment.holdId}: lewa – $left; prawa – $right',
-                              style: Theme.of(context).textTheme.bodySmall,
-                            ),
-                          );
-                        }),
-                      ],
-                    ],
-                  ),
-                ),
-              ),
-            );
-          }),
-          if (board == null) ...[
-            const SizedBox(height: 12),
+      body: Reveal(
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(20, 8, 20, 30),
+          children: [
+            Caption(levelLabel(workout.level.name)),
+            const SizedBox(height: 8),
             Text(
-              'Ten plan wskazuje chwytotablicę spoza obsługiwanego katalogu Beastmaker 1000/2000. Edytuj go i wybierz obsługiwaną tablicę.',
-              style: Theme.of(context).textTheme.bodySmall
-                  ?.copyWith(color: Theme.of(context).colorScheme.error),
+              workout.name,
+              style: Theme.of(context).textTheme.headlineMedium,
             ),
-          ] else ...[
-            const SizedBox(height: 14),
+            const SizedBox(height: 6),
             Text(
-              'Używana chwytotablica',
-              style: Theme.of(context).textTheme.titleMedium,
+              workout.subtitle,
+              style: Theme.of(context).textTheme.bodyMedium,
             ),
-            const SizedBox(height: 9),
+            const SizedBox(height: 16),
             Card(
               child: Padding(
-                padding: const EdgeInsets.all(14),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+                padding: const EdgeInsets.all(16),
+                child: Wrap(
+                  spacing: 24,
+                  runSpacing: 12,
                   children: [
-                    Text(
-                      '${board.manufacturer} · ${board.name}',
-                      style: Theme.of(context).textTheme.titleMedium,
+                    Metric('${workout.estimatedMinutes} min', 'Czas planu'),
+                    Metric(
+                      '${workout.exercises.fold(0, (n, e) => n + e.sets)}',
+                      'Serie',
                     ),
-                    const SizedBox(height: 8),
-                    BoardMap(
-                      board: board,
-                      selectedHoldIds: workout.exercises
-                          .expand((exercise) => exercise.allHoldIds)
-                          .toSet(),
-                      compact: true,
-                    ),
-                    Text(
-                      'Podświetlone obszary pokazują chwyty używane w planie. Nieznane typy chwytów pochodzą z niezatwierdzonego szkicu katalogu.',
-                      style: Theme.of(context).textTheme.bodySmall,
-                    ),
+                    Metric(formatClock(workout.warmupSeconds), 'Rozgrzewka'),
                   ],
                 ),
               ),
             ),
-          ],
-          if (workout.hasVideo && workout.serverId != null) ...[
             const SizedBox(height: 18),
-            WorkoutVideoPlayer(
-              workoutId: workout.serverId!,
-              version:
-                  workout.activeServerVersion ?? workout.serverVersion ?? 1,
-            ),
-          ],
-          if (hasUnconfiguredFingerAssignments) ...[
-            const SizedBox(height: 12),
-            Text(
-              'Przed odtworzeniem planu skonfiguruj lewą i prawą rękę oraz palce dla każdego wybranego chwytu. Gotowy szablon skopiuj do własnych treningów i uzupełnij konfigurację.',
-              style: Theme.of(context).textTheme.bodySmall
-                  ?.copyWith(color: Theme.of(context).colorScheme.tertiary),
-            ),
-          ],
-          const SizedBox(height: 22),
-          FilledButton.icon(
-            onPressed: board == null || hasUnconfiguredFingerAssignments
-                ? null
-                : () async {
-                    await controller.selectWorkout(workout.id);
-                    if (context.mounted) {
-                      context.push('/workouts/${workout.id}/run');
-                    }
-                  },
-            icon: const Icon(Icons.play_arrow_rounded),
-            label: const Text('OTWÓRZ PLAN TRENINGU'),
-            style: FilledButton.styleFrom(
-              minimumSize: const Size.fromHeight(54),
-            ),
-          ),
-          if (workout.isSystem) ...[
-            const SizedBox(height: 10),
-            OutlinedButton.icon(
-              onPressed: () async {
-                final copied = await controller.copyWorkout(workout.id);
-                if (copied != null && context.mounted) {
-                  context.push('/workouts/${copied.id}/edit');
-                }
-              },
-              icon: const Icon(Icons.content_copy_rounded),
-              label: const Text('SKOPIUJ I SKONFIGURUJ'),
-              style: OutlinedButton.styleFrom(
-                minimumSize: const Size.fromHeight(50),
+            if (board != null) ...[
+              Text(board.name, style: Theme.of(context).textTheme.titleMedium),
+              const SizedBox(height: 8),
+              BoardMap(
+                board: board,
+                selectedHoldIds: workout.exercises
+                    .expand((e) => e.allHoldIds)
+                    .toSet(),
               ),
+              const SizedBox(height: 16),
+            ],
+            if (workout.level == WorkoutLevel.advanced)
+              Container(
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: Theme.of(context).colorScheme.errorContainer,
+                  borderRadius: BorderRadius.circular(16),
+                ),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Icon(
+                      Icons.warning_amber_rounded,
+                      color: Theme.of(context).colorScheme.onErrorContainer,
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        'Plan zaawansowany. Wymaga doświadczenia, rozgrzewki i odpowiedniego doboru obciążenia. Nie wykonuj zwisów przez ból.',
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: Theme.of(context).colorScheme.onErrorContainer,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            if (workout.level == WorkoutLevel.advanced)
+              const SizedBox(height: 18),
+            Text(
+              'Cel treningu',
+              style: Theme.of(context).textTheme.titleMedium,
             ),
-          ] else ...[
+            const SizedBox(height: 5),
+            Text(workout.goal, style: Theme.of(context).textTheme.bodyMedium),
             const SizedBox(height: 10),
-            OutlinedButton.icon(
-              onPressed: () async {
-                await controller.deleteWorkout(workout.id);
-                if (context.mounted) context.pop();
-              },
-              icon: const Icon(Icons.delete_outline_rounded),
-              label: const Text('USUŃ WŁASNY TRENING'),
+            Text(
+              workout.description,
+              style: Theme.of(context).textTheme.bodyMedium,
             ),
+            const SizedBox(height: 24),
+            const SectionHeader(title: 'Ćwiczenia'),
+            const SizedBox(height: 12),
+            ...workout.exercises.asMap().entries.map((entry) {
+              final index = entry.key;
+              final exercise = entry.value;
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 10),
+                child: Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(15),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          '${index + 1}. ${exercise.name}',
+                          style: Theme.of(context).textTheme.titleMedium,
+                        ),
+                        const SizedBox(height: 5),
+                        Text(
+                          exercise.description,
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                        const SizedBox(height: 9),
+                        Wrap(
+                          spacing: 7,
+                          runSpacing: 7,
+                          children: [
+                            _TinyTag(setsLabel(exercise.sets)),
+                            _TinyTag('${exercise.reps} powt.'),
+                            _TinyTag('${exercise.hangSeconds} s zwisu'),
+                            _TinyTag('${exercise.restSeconds} s odpoczynku'),
+                            _TinyTag(
+                              '${exercise.setRestSeconds} s między seriami',
+                            ),
+                          ],
+                        ),
+                        if (exercise.holdAssignments.isNotEmpty) ...[
+                          const SizedBox(height: 10),
+                          Text(
+                            'Palce i ręce',
+                            style: Theme.of(context).textTheme.labelLarge,
+                          ),
+                          const SizedBox(height: 4),
+                          ...exercise.holdAssignments.map((assignment) {
+                            final hold = board?.holds
+                                .where((item) => item.id == assignment.holdId)
+                                .firstOrNull;
+                            final left = assignment.leftHand.enabled
+                                ? assignment.leftHand.fingers
+                                      .map(_fingerLabel)
+                                      .join(', ')
+                                : 'wyłączona';
+                            final right = assignment.rightHand.enabled
+                                ? assignment.rightHand.fingers
+                                      .map(_fingerLabel)
+                                      .join(', ')
+                                : 'wyłączona';
+                            return Padding(
+                              padding: const EdgeInsets.only(top: 3),
+                              child: Text(
+                                [
+                                  hold?.label ?? assignment.holdId,
+                                  if (assignment.leftHand.enabled)
+                                    'Lewa • $left',
+                                  if (assignment.rightHand.enabled)
+                                    'Prawa • $right',
+                                ].join('\n'),
+                                style: Theme.of(context).textTheme.bodySmall,
+                              ),
+                            );
+                          }),
+                        ],
+                      ],
+                    ),
+                  ),
+                ),
+              );
+            }),
+            if (board == null) ...[
+              const SizedBox(height: 12),
+              Text(
+                'Ten plan wskazuje chwytotablicę spoza obsługiwanego katalogu Beastmaker 1000/2000. Edytuj go i wybierz obsługiwaną tablicę.',
+                style: Theme.of(context).textTheme.bodySmall
+                    ?.copyWith(color: Theme.of(context).colorScheme.error),
+              ),
+            ],
+            if (workout.hasVideo && workout.serverId != null) ...[
+              const SizedBox(height: 18),
+              WorkoutVideoPlayer(
+                workoutId: workout.serverId!,
+                version:
+                    workout.activeServerVersion ?? workout.serverVersion ?? 1,
+              ),
+            ],
+            if (hasUnconfiguredFingerAssignments) ...[
+              const SizedBox(height: 12),
+              Text(
+                'Ustaw ręce i palce dla każdego chwytu przed treningiem.',
+                style: Theme.of(context).textTheme.bodySmall
+                    ?.copyWith(color: Theme.of(context).colorScheme.error),
+              ),
+            ],
+            if (workout.serverId != null)
+              Text(
+                'Wersja planu ${workout.activeServerVersion ?? workout.serverVersion ?? 1}',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            const SizedBox(height: 16),
+            if (workout.isSystem && canStart)
+              OutlinedButton.icon(
+                onPressed: configure,
+                icon: const Icon(Icons.copy_rounded),
+                label: const Text('Edytuj własną kopię'),
+              ),
+            if (!workout.isSystem)
+              TextButton.icon(
+                style: TextButton.styleFrom(
+                  foregroundColor: Theme.of(context).colorScheme.error,
+                ),
+                icon: const Icon(Icons.delete_outline_rounded),
+                label: const Text('Usuń plan'),
+                onPressed: () async {
+                  final confirmed = await showDialog<bool>(
+                    context: context,
+                    builder: (dialog) => AlertDialog(
+                      title: const Text('Usunąć plan?'),
+                      content: Text(
+                        'Stracisz plan „${workout.name}”, wszystkie jego wersje, historię treningów i nagrania. Tej operacji nie można cofnąć.',
+                      ),
+                      actions: [
+                        TextButton(
+                          onPressed: () => Navigator.pop(dialog, false),
+                          child: const Text('Anuluj'),
+                        ),
+                        FilledButton(
+                          style: FilledButton.styleFrom(
+                            backgroundColor: Theme.of(context)
+                                .colorScheme
+                                .error,
+                            foregroundColor: Theme.of(context)
+                                .colorScheme
+                                .onError,
+                          ),
+                          onPressed: () => Navigator.pop(dialog, true),
+                          child: const Text('Usuń plan'),
+                        ),
+                      ],
+                    ),
+                  );
+                  if (confirmed != true || !context.mounted) return;
+                  await controller.deleteWorkout(workout.id);
+                  if (!context.mounted) return;
+                  if (context.canPop()) {
+                    context.pop();
+                  } else {
+                    context.go('/workouts');
+                  }
+                },
+              ),
           ],
-        ],
+        ),
       ),
     );
   }
@@ -315,28 +357,6 @@ String _fingerLabel(ClimbingFinger finger) => switch (finger) {
   ClimbingFinger.ring => 'serdeczny',
   ClimbingFinger.little => 'mały',
 };
-
-class _InfoPill extends StatelessWidget {
-  const _InfoPill({required this.icon, required this.label});
-  final IconData icon;
-  final String label;
-  @override
-  Widget build(BuildContext context) => Container(
-    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-    decoration: BoxDecoration(
-      color: Theme.of(context).colorScheme.surfaceContainerHighest,
-      borderRadius: BorderRadius.circular(30),
-    ),
-    child: Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Icon(icon, size: 16),
-        const SizedBox(width: 6),
-        Text(label, style: Theme.of(context).textTheme.bodySmall),
-      ],
-    ),
-  );
-}
 
 class _TinyTag extends StatelessWidget {
   const _TinyTag(this.label);

@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show setEquals;
 import 'package:material_ui/material_ui.dart';
 
 import '../../workouts/domain/models.dart';
@@ -51,7 +52,7 @@ class BoardMap extends StatelessWidget {
           return ClipRRect(
             borderRadius: BorderRadius.circular(18),
             child: ColoredBox(
-              color: Theme.of(context).colorScheme.surfaceContainerHighest,
+              color: Colors.white,
               child: Stack(
                 fit: StackFit.expand,
                 children: [
@@ -62,7 +63,7 @@ class BoardMap extends StatelessWidget {
                   Positioned.fill(
                     child: GestureDetector(
                       behavior: HitTestBehavior.opaque,
-                      onTapDown: onHoldTap == null
+                      onTapUp: onHoldTap == null
                           ? null
                           : (details) {
                               final position = details.localPosition;
@@ -80,44 +81,33 @@ class BoardMap extends StatelessWidget {
                                 }
                               }
                             },
-                      child: CustomPaint(
-                        painter: _HoldOverlayPainter(
-                          board: board,
-                          selectedHoldIds: Set<String>.unmodifiable(
-                            selectedHoldIds,
-                          ),
-                          photoRect: photoRect,
+                      child: TweenAnimationBuilder<double>(
+                        key: ValueKey(Object.hashAllUnordered(selectedHoldIds)),
+                        tween: Tween(
+                          begin: MediaQuery.disableAnimationsOf(context)
+                              ? 1.0
+                              : 0.0,
+                          end: 1,
                         ),
-                        child: const SizedBox.expand(),
+                        duration: MediaQuery.disableAnimationsOf(context)
+                            ? Duration.zero
+                            : const Duration(milliseconds: 250),
+                        curve: Curves.easeOutCubic,
+                        builder: (context, value, _) => CustomPaint(
+                          painter: _HoldOverlayPainter(
+                            emphasis: value,
+                            interactive: onHoldTap != null,
+                            board: board,
+                            selectedHoldIds: Set<String>.unmodifiable(
+                              selectedHoldIds,
+                            ),
+                            photoRect: photoRect,
+                          ),
+                          child: const SizedBox.expand(),
+                        ),
                       ),
                     ),
                   ),
-                  if (onHoldTap != null)
-                    Positioned(
-                      left: 10,
-                      bottom: 10,
-                      child: DecoratedBox(
-                        decoration: BoxDecoration(
-                          color: const Color(0xCC14221D),
-                          borderRadius: BorderRadius.circular(20),
-                        ),
-                        child: const Padding(
-                          padding: EdgeInsets.symmetric(
-                            horizontal: 10,
-                            vertical: 6,
-                          ),
-                          child: Text(
-                            'DOTKNIJ OBSZARU CHWYTU',
-                            style: TextStyle(
-                              color: Colors.white,
-                              fontSize: 10,
-                              fontWeight: FontWeight.w700,
-                              letterSpacing: .5,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
                 ],
               ),
             ),
@@ -165,24 +155,10 @@ class _PhotoUnavailable extends StatelessWidget {
   Widget build(BuildContext context) => ColoredBox(
     color: Theme.of(context).colorScheme.surfaceContainerHighest,
     child: Center(
-      child: Padding(
-        padding: const EdgeInsets.all(20),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              Icons.image_not_supported_outlined,
-              size: 42,
-              color: Theme.of(context).colorScheme.onSurfaceVariant,
-            ),
-            const SizedBox(height: 8),
-            Text(
-              'Nie udało się wyświetlić zdjęcia $boardName.',
-              textAlign: TextAlign.center,
-              style: Theme.of(context).textTheme.bodySmall,
-            ),
-          ],
-        ),
+      child: Icon(
+        Icons.image_not_supported_outlined,
+        semanticLabel: 'Brak zdjęcia $boardName',
+        color: Theme.of(context).colorScheme.onSurfaceVariant,
       ),
     ),
   );
@@ -193,15 +169,20 @@ class _HoldOverlayPainter extends CustomPainter {
     required this.board,
     required this.selectedHoldIds,
     required this.photoRect,
+    required this.interactive,
+    required this.emphasis,
   });
 
   final BoardDefinition board;
   final Set<String> selectedHoldIds;
   final Rect photoRect;
+  final bool interactive;
+  final double emphasis;
 
   @override
   void paint(Canvas canvas, Size size) {
     for (final hold in board.holds) {
+      if (!interactive && !selectedHoldIds.contains(hold.id)) continue;
       final bounds = Rect.fromLTWH(
         photoRect.left + hold.left * photoRect.width,
         photoRect.top + hold.top * photoRect.height,
@@ -231,7 +212,12 @@ class _HoldOverlayPainter extends CustomPainter {
       }
 
       if (selected) {
-        canvas.drawPath(path, Paint()..color = const Color(0x6676E0B2));
+        canvas.drawPath(
+          path,
+          Paint()
+            ..color = const Color(0xFFC1FA51)
+                .withValues(alpha: .65 + .3 * (1 - emphasis)),
+        );
       }
       canvas.drawPath(
         path,
@@ -239,14 +225,14 @@ class _HoldOverlayPainter extends CustomPainter {
           ..style = PaintingStyle.stroke
           ..strokeWidth = selected ? 3 : 1.5
           ..color = selected
-              ? const Color(0xFF0B9B66)
-              : const Color(0xBFFFFFFF),
+              ? const Color(0xFF17310D)
+              : const Color(0xAA30220E),
       );
       if (selected) {
         canvas.drawCircle(
           bounds.topRight + const Offset(-5, 5),
-          5,
-          Paint()..color = const Color(0xFF0B9B66),
+          5 + 3 * (1 - emphasis),
+          Paint()..color = const Color(0xFF17310D),
         );
       }
     }
@@ -255,6 +241,8 @@ class _HoldOverlayPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _HoldOverlayPainter oldDelegate) =>
       oldDelegate.board != board ||
-      oldDelegate.selectedHoldIds != selectedHoldIds ||
+      oldDelegate.interactive != interactive ||
+      oldDelegate.emphasis != emphasis ||
+      !setEquals(oldDelegate.selectedHoldIds, selectedHoldIds) ||
       oldDelegate.photoRect != photoRect;
 }

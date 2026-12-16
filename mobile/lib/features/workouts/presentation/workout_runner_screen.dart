@@ -1,4 +1,5 @@
 import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -6,6 +7,9 @@ import 'package:material_ui/material_ui.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../../app/providers.dart';
+import '../../../core/theme/app_theme.dart';
+import '../../../core/utils/formatters.dart';
+import '../../../core/widgets/training_ui.dart';
 import '../../boards/widgets/board_map.dart';
 import '../../media/workout_video_player.dart';
 import '../domain/models.dart';
@@ -273,16 +277,16 @@ class _WorkoutRunnerScreenState extends ConsumerState<WorkoutRunnerScreen>
       builder: (dialogContext) => AlertDialog(
         title: const Text('Zapisać trening w historii?'),
         content: const Text(
-          'Trening zostanie dodany do historii i wysłany do backendu, gdy będzie dostępne połączenie.',
+          'Wynik zapisze się na tym urządzeniu. Synchronizacja wymaga zalogowania i połączenia z internetem.',
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('JESZCZE NIE'),
+            child: const Text('Jeszcze nie'),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(dialogContext, true),
-            child: const Text('ZAPISZ W HISTORII'),
+            child: const Text('Zapisz w historii'),
           ),
         ],
       ),
@@ -359,71 +363,70 @@ class _WorkoutRunnerScreenState extends ConsumerState<WorkoutRunnerScreen>
     if (session == null) {
       final firstExercise = workout.exercises.first;
       return Scaffold(
-        appBar: AppBar(title: const Text('Przygotowanie treningu')),
+        appBar: AppBar(title: const Text('Przygotowanie')),
+        bottomNavigationBar: ActionBar(
+          child: FilledButton.icon(
+            onPressed: _startWorkout,
+            icon: const Icon(Icons.play_arrow_rounded),
+            label: const Text('Rozpocznij trening'),
+          ),
+        ),
         body: ListView(
-          padding: const EdgeInsets.fromLTRB(20, 8, 20, 30),
+          padding: const EdgeInsets.fromLTRB(18, 8, 18, 24),
           children: [
+            Caption(board?.name ?? 'Trening'),
+            const SizedBox(height: 8),
             Text(
               workout.name,
               style: Theme.of(context).textTheme.headlineMedium,
             ),
-            const SizedBox(height: 5),
-            Text(
-              '${board?.name ?? 'Chwytotablica'} · około ${workout.estimatedMinutes} min',
-              style: Theme.of(context).textTheme.bodySmall,
-            ),
-            const SizedBox(height: 18),
-            if (board != null) ...[
-              BoardMap(
-                board: board,
-                selectedHoldIds: firstExercise.allHoldIds.toSet(),
-                compact: true,
+            const SizedBox(height: 20),
+            if (workout.warmupSeconds > 0) ...[
+              Card(
+                child: ListTile(
+                  leading: const Icon(Icons.timer_outlined),
+                  title: const Text('Rozgrzewka'),
+                  trailing: Text(
+                    formatClock(workout.warmupSeconds),
+                    style: Theme.of(context).textTheme.titleLarge,
+                  ),
+                ),
               ),
-              const SizedBox(height: 14),
+              const SizedBox(height: 20),
             ],
-            Text(
-              'Pierwsze ćwiczenie',
-              style: Theme.of(context).textTheme.titleMedium,
-            ),
-            const SizedBox(height: 5),
+            const Caption('Pierwsze ćwiczenie'),
+            const SizedBox(height: 6),
             Text(
               firstExercise.name,
               style: Theme.of(context).textTheme.titleLarge,
             ),
-            const SizedBox(height: 5),
-            Text(
-              firstExercise.description,
-              style: Theme.of(context).textTheme.bodyMedium,
-            ),
-            const SizedBox(height: 14),
+            const SizedBox(height: 12),
+            if (board != null)
+              BoardMap(
+                board: board,
+                selectedHoldIds: firstExercise.holdsForSet(1).toSet(),
+              ),
+            const SizedBox(height: 16),
             Wrap(
-              spacing: 8,
-              runSpacing: 8,
+              spacing: 24,
+              runSpacing: 10,
               children: [
-                _CounterChip(label: '${firstExercise.sets} serii'),
-                _CounterChip(label: '${firstExercise.reps} powtórzeń'),
-                _CounterChip(label: '${firstExercise.hangSeconds} s zwisu'),
-                _CounterChip(
-                  label: '${firstExercise.restSeconds} s odpoczynku',
+                Metric(
+                  '${firstExercise.sets} × ${firstExercise.reps}',
+                  'Serie × powt.',
                 ),
+                Metric('${firstExercise.hangSeconds} s', 'Zwis'),
+                Metric('${firstExercise.restSeconds} s', 'Przerwa'),
               ],
             ),
-            const SizedBox(height: 24),
-            FilledButton.icon(
-              onPressed: _startWorkout,
-              icon: const Icon(Icons.play_arrow_rounded),
-              label: const Text('ROZPOCZNIJ TRENING'),
-              style: FilledButton.styleFrom(
-                minimumSize: const Size.fromHeight(56),
-              ),
-            ),
-            const SizedBox(height: 8),
+            const SizedBox(height: 16),
+            Text(firstExercise.description),
+            const SizedBox(height: 20),
             Text(
               workout.warmupSeconds > 0
-                  ? 'Po rozpoczęciu uruchomi się timer rozgrzewki, a potem aplikacja automatycznie przejdzie do kolejnych etapów.'
-                  : 'Po rozpoczęciu uruchomi się timer zwisu i automatyczne przejścia między powtórzeniami, seriami i ćwiczeniami.',
+                  ? 'Po rozgrzewce timer automatycznie rozpocznie pierwszy zwis.'
+                  : 'Timer rozpocznie pierwszy zwis od razu.',
               style: Theme.of(context).textTheme.bodySmall,
-              textAlign: TextAlign.center,
             ),
           ],
         ),
@@ -448,8 +451,8 @@ class _WorkoutRunnerScreenState extends ConsumerState<WorkoutRunnerScreen>
     final displayRepNumber = isExerciseRest || isSetRest
         ? 1
         : (isRepRest ? session.repNumber + 1 : session.repNumber);
-    final phaseTitle = _phaseTitle(session.phase);
-    final timerText = _formatTime(_remainingSeconds);
+    final phaseTitle = phaseLabel(session.phase.name);
+    final timerText = formatClock(_remainingSeconds);
     final selectedHolds = exercise.holdsForSet(displaySetNumber).toSet();
     final phaseDuration = switch (session.phase) {
       WorkoutPhase.warmup => workout.warmupSeconds,
@@ -462,13 +465,26 @@ class _WorkoutRunnerScreenState extends ConsumerState<WorkoutRunnerScreen>
     final progress = phaseDuration <= 0
         ? 1.0
         : (1 - (_remainingSeconds / phaseDuration)).clamp(0.0, 1.0).toDouble();
-    final primaryColor = session.phase == WorkoutPhase.hang
-        ? Theme.of(context).colorScheme.primary
-        : Theme.of(context).colorScheme.tertiary;
-
+    final theme = Theme.of(context);
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    final finalSeconds =
+        !session.isPaused && _remainingSeconds <= 3 && _remainingSeconds > 0;
+    final active = session.phase == WorkoutPhase.hang && !session.isPaused;
+    final next = isDone
+        ? null
+        : WorkoutEngine.skipCurrentPhase(
+            session: session,
+            template: workout,
+            now: session.updatedAt,
+          );
+    final nextLabel = next == null
+        ? ''
+        : next.phase == WorkoutPhase.completed
+        ? 'Koniec treningu'
+        : '${phaseLabel(next.phase.name)} • ${WorkoutEngine.remainingSeconds(next, next.updatedAt)} s';
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Trening'),
+        title: Text(workout.name, maxLines: 1, overflow: TextOverflow.ellipsis),
         actions: [
           IconButton(
             tooltip: 'Szczegóły planu',
@@ -482,122 +498,219 @@ class _WorkoutRunnerScreenState extends ConsumerState<WorkoutRunnerScreen>
           ),
         ],
       ),
-      body: ListView(
-        padding: const EdgeInsets.fromLTRB(20, 8, 20, 30),
-        children: [
-          Text(workout.name, style: Theme.of(context).textTheme.headlineSmall),
-          const SizedBox(height: 4),
-          Text(
-            '${board?.name ?? 'Chwytotablica'} · ${isExerciseRest ? 'Następne ćwiczenie' : 'Ćwiczenie'} ${displayIndex + 1}/${workout.exercises.length}',
-            style: Theme.of(context).textTheme.bodySmall,
-          ),
-          const SizedBox(height: 18),
-          Container(
-            padding: const EdgeInsets.fromLTRB(18, 18, 18, 20),
-            decoration: BoxDecoration(
-              color: isDone
-                  ? Theme.of(context).colorScheme.primaryContainer
-                  : Theme.of(context).colorScheme.surfaceContainerHighest,
-              borderRadius: BorderRadius.circular(22),
-            ),
-            child: Column(
-              children: [
-                Text(
-                  isDone ? 'GOTOWE' : phaseTitle.toUpperCase(),
-                  style: Theme.of(context).textTheme.labelLarge
-                      ?.copyWith(letterSpacing: 1.2),
+      bottomNavigationBar: ActionBar(
+        child: isDone
+            ? FilledButton.icon(
+                onPressed: _savingCompletion ? null : _confirmComplete,
+                icon: const Icon(Icons.check_circle_outline_rounded),
+                label: Text(
+                  _savingCompletion ? 'Zapisywanie…' : 'Zapisz w historii',
                 ),
-                const SizedBox(height: 8),
-                Text(
-                  timerText,
-                  style: Theme.of(context).textTheme.displayLarge?.copyWith(
-                    fontWeight: FontWeight.w800,
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                    color: primaryColor,
-                  ),
-                ),
-                const SizedBox(height: 10),
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(20),
-                  child: LinearProgressIndicator(value: progress, minHeight: 8),
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  isDone
-                      ? 'Wykonałeś wszystkie etapy treningu.'
-                      : (session.isPaused
-                            ? 'Trening wstrzymany'
-                            : 'Czas do kolejnego etapu'),
-                  style: Theme.of(context).textTheme.bodyMedium,
-                  textAlign: TextAlign.center,
-                ),
-                if (!isDone) ...[
-                  const SizedBox(height: 18),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: FilledButton.icon(
-                          onPressed: _togglePause,
-                          icon: Icon(
-                            session.isPaused
-                                ? Icons.play_arrow_rounded
-                                : Icons.pause_rounded,
-                          ),
-                          label: Text(session.isPaused ? 'WZNÓW' : 'PAUZA'),
-                          style: FilledButton.styleFrom(
-                            minimumSize: const Size.fromHeight(48),
-                          ),
-                        ),
+              )
+            : Row(
+                children: [
+                  Expanded(
+                    child: FilledButton.icon(
+                      onPressed: _togglePause,
+                      icon: Icon(
+                        session.isPaused
+                            ? Icons.play_arrow_rounded
+                            : Icons.pause_rounded,
                       ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: OutlinedButton.icon(
-                          onPressed: _skipPhase,
-                          icon: const Icon(Icons.skip_next_rounded),
-                          label: const Text('POMIŃ ETAP'),
-                          style: OutlinedButton.styleFrom(
-                            minimumSize: const Size.fromHeight(48),
+                      label: Text(session.isPaused ? 'Wznów' : 'Pauza'),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: _skipPhase,
+                      icon: const Icon(Icons.skip_next_rounded),
+                      label: const Text('Pomiń etap'),
+                    ),
+                  ),
+                ],
+              ),
+      ),
+      body: ListView(
+        padding: const EdgeInsets.fromLTRB(18, 8, 18, 24),
+        children: [
+          if (isDone) ...[
+            const SizedBox(height: 28),
+            TweenAnimationBuilder<double>(
+              duration: reduceMotion
+                  ? Duration.zero
+                  : const Duration(milliseconds: 500),
+              tween: Tween(begin: reduceMotion ? 1.0 : 0.0, end: 1),
+              curve: Curves.easeOutBack,
+              builder: (context, scale, child) =>
+                  Transform.scale(scale: scale, child: child),
+              child: Icon(
+                Icons.check_circle_rounded,
+                size: 88,
+                color: theme.colorScheme.primary,
+              ),
+            ),
+            const SizedBox(height: 12),
+            Text(
+              'Trening ukończony',
+              textAlign: TextAlign.center,
+              style: theme.textTheme.headlineMedium,
+            ),
+            const SizedBox(height: 24),
+            Reveal(
+              delay: const Duration(milliseconds: 100),
+              child: Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(18),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Caption('Podsumowanie planu'),
+                      const SizedBox(height: 10),
+                      Text(workout.name, style: theme.textTheme.titleLarge),
+                      if (board != null)
+                        Text(board.name, style: theme.textTheme.bodySmall),
+                      const SizedBox(height: 16),
+                      Wrap(
+                        spacing: 24,
+                        runSpacing: 10,
+                        children: [
+                          Metric('${workout.exerciseCount}', 'Ćwiczenia'),
+                          Metric(
+                            '${workout.exercises.fold(0, (n, e) => n + e.sets)}',
+                            'Serie',
                           ),
-                        ),
+                          Metric(
+                            '${workout.exercises.fold(0, (n, e) => n + e.sets * e.reps)}',
+                            'Powtórzenia',
+                          ),
+                        ],
                       ),
                     ],
                   ),
-                ],
-              ],
-            ),
-          ),
-          const SizedBox(height: 18),
-          if (!isWarmup && !isDone) ...[
-            Text(exercise.name, style: Theme.of(context).textTheme.titleLarge),
-            const SizedBox(height: 4),
-            Text(
-              exercise.description,
-              style: Theme.of(context).textTheme.bodyMedium,
-            ),
-            const SizedBox(height: 12),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                _CounterChip(label: 'SERIA $displaySetNumber/${exercise.sets}'),
-                _CounterChip(
-                  label: 'POWTÓRZENIE $displayRepNumber/${exercise.reps}',
                 ),
-                _CounterChip(label: 'ZWIS ${exercise.hangSeconds} s'),
+              ),
+            ),
+            const SizedBox(height: 16),
+            const Text(
+              'Zapisz trening, aby zobaczyć go w historii.',
+              textAlign: TextAlign.center,
+            ),
+          ] else ...[
+            TweenAnimationBuilder<double>(
+              key: ValueKey((session.phase, session.isPaused)),
+              duration: reduceMotion
+                  ? Duration.zero
+                  : const Duration(milliseconds: 200),
+              curve: Curves.easeOutCubic,
+              tween: Tween(begin: reduceMotion ? 1.0 : .97, end: 1),
+              builder: (context, value, child) =>
+                  Transform.scale(scale: value, child: child),
+              child: Container(
+                padding: const EdgeInsets.all(20),
+                decoration: BoxDecoration(
+                  color: active ? AppTheme.accent : const Color(0xFF202527),
+                  borderRadius: BorderRadius.circular(22),
+                ),
+                child: Column(
+                  children: [
+                    Semantics(
+                      liveRegion: true,
+                      child: Text(
+                        session.isPaused ? 'Pauza • $phaseTitle' : phaseTitle,
+
+                        textAlign: TextAlign.center,
+                        style: theme.textTheme.headlineMedium?.copyWith(
+                          color: active ? AppTheme.ink : Colors.white,
+                        ),
+                      ),
+                    ),
+                    TweenAnimationBuilder<double>(
+                      key: ValueKey(finalSeconds ? _remainingSeconds : 0),
+                      tween: Tween(
+                        begin: finalSeconds && !reduceMotion ? 1.045 : 1.0,
+                        end: 1,
+                      ),
+                      duration: reduceMotion
+                          ? Duration.zero
+                          : const Duration(milliseconds: 270),
+                      curve: Curves.easeOutCubic,
+                      builder: (context, scale, child) =>
+                          Transform.scale(scale: scale, child: child),
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(
+                          timerText,
+                          style: TextStyle(
+                            fontWeight: FontWeight.w900,
+                            fontSize: 116,
+                            letterSpacing: -4,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                            color: active ? AppTheme.ink : AppTheme.accent,
+                          ),
+                        ),
+                      ),
+                    ),
+                    TweenAnimationBuilder<double>(
+                      // Reset on a new phase instead of animating backwards across the whole bar.
+                      key: ValueKey((
+                        session.phase,
+                        index,
+                        session.setNumber,
+                        session.repNumber,
+                      )),
+                      tween: Tween(end: progress),
+                      duration: reduceMotion || session.isPaused
+                          ? Duration.zero
+                          : const Duration(milliseconds: 300),
+                      curve: Curves.easeOutCubic,
+                      builder: (context, value, _) => LinearProgressIndicator(
+                        value: value,
+                        minHeight: 9,
+                        borderRadius: BorderRadius.circular(8),
+                        color: active ? AppTheme.ink : AppTheme.accent,
+                        backgroundColor: active
+                            ? Colors.black26
+                            : Colors.white24,
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    Text(
+                      'Dalej • $nextLabel',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        color: active ? AppTheme.ink : Colors.white,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 20),
+            Caption(
+              '${isExerciseRest || isWarmup ? 'Następne ćwiczenie' : 'Ćwiczenie'} ${displayIndex + 1}/${workout.exercises.length}',
+            ),
+            const SizedBox(height: 6),
+            Text(exercise.name, style: theme.textTheme.titleLarge),
+            const SizedBox(height: 14),
+            Wrap(
+              spacing: 24,
+              runSpacing: 10,
+              children: [
+                Metric('$displaySetNumber/${exercise.sets}', 'Seria'),
+                Metric('$displayRepNumber/${exercise.reps}', 'Powtórzenie'),
+                Metric('${exercise.hangSeconds} s', 'Zwis'),
               ],
             ),
-            const SizedBox(height: 18),
+            const SizedBox(height: 16),
             if (board != null) ...[
               Text(
                 'Ustawienie chwytów',
                 style: Theme.of(context).textTheme.titleMedium,
               ),
               const SizedBox(height: 8),
-              BoardMap(
-                board: board,
-                selectedHoldIds: selectedHolds,
-                compact: true,
-              ),
+              BoardMap(board: board, selectedHoldIds: selectedHolds),
               const SizedBox(height: 8),
               ...selectedHolds.map((holdId) {
                 final hold = board.holds
@@ -616,18 +729,17 @@ class _WorkoutRunnerScreenState extends ConsumerState<WorkoutRunnerScreen>
                   contentPadding: EdgeInsets.zero,
                   leading: const Icon(Icons.back_hand_outlined),
                   title: Text(hold?.label ?? holdId),
-                  subtitle: Text('Lewa ręka: $left\nPrawa ręka: $right'),
-                  isThreeLine: true,
+                  subtitle: Text(
+                    [
+                      if (assignment?.leftHand.enabled ?? false) 'Lewa • $left',
+                      if (assignment?.rightHand.enabled ?? false)
+                        'Prawa • $right',
+                    ].join('\n'),
+                  ),
                 );
               }),
             ],
-          ] else if (isWarmup) ...[
-            Text(
-              'Przygotuj się do pierwszego ćwiczenia',
-              style: Theme.of(context).textTheme.titleLarge,
-            ),
-            const SizedBox(height: 6),
-            Text(exercise.name, style: Theme.of(context).textTheme.bodyMedium),
+            Text(exercise.description, style: theme.textTheme.bodyMedium),
           ],
           if (workout.hasVideo && workout.serverId != null) ...[
             const SizedBox(height: 18),
@@ -637,50 +749,18 @@ class _WorkoutRunnerScreenState extends ConsumerState<WorkoutRunnerScreen>
                   workout.serverVersion ?? workout.activeServerVersion ?? 1,
             ),
           ],
-          if (isDone) ...[
-            const SizedBox(height: 10),
-            FilledButton.icon(
-              onPressed: _savingCompletion ? null : _confirmComplete,
-              icon: _savingCompletion
-                  ? const SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : const Icon(Icons.check_circle_outline_rounded),
-              label: Text(
-                _savingCompletion ? 'ZAPISYWANIE…' : 'ZAPISZ W HISTORII',
-              ),
-              style: FilledButton.styleFrom(
-                minimumSize: const Size.fromHeight(54),
-              ),
+          if (!isDone) ...[
+            const SizedBox(height: 16),
+            Text(
+              'Postęp zapisuje się na tym urządzeniu.',
+              style: theme.textTheme.bodySmall,
+              textAlign: TextAlign.center,
             ),
           ],
-          const SizedBox(height: 14),
-          Text(
-            'Postęp jest zapisywany lokalnie. Po powrocie do aplikacji możesz wznowić wstrzymany etap.',
-            style: Theme.of(context).textTheme.bodySmall,
-            textAlign: TextAlign.center,
-          ),
         ],
       ),
     );
   }
-}
-
-String _phaseTitle(WorkoutPhase phase) => switch (phase) {
-  WorkoutPhase.warmup => 'Rozgrzewka',
-  WorkoutPhase.hang => 'Zwis',
-  WorkoutPhase.repRest => 'Odpoczynek między powtórzeniami',
-  WorkoutPhase.setRest => 'Odpoczynek między seriami',
-  WorkoutPhase.exerciseRest => 'Przerwa przed kolejnym ćwiczeniem',
-  WorkoutPhase.completed => 'Trening zakończony',
-};
-
-String _formatTime(int seconds) {
-  final minutes = seconds ~/ 60;
-  final remaining = seconds % 60;
-  return '${minutes.toString().padLeft(2, '0')}:${remaining.toString().padLeft(2, '0')}';
 }
 
 String _fingerLabel(ClimbingFinger finger) => switch (finger) {
@@ -690,11 +770,3 @@ String _fingerLabel(ClimbingFinger finger) => switch (finger) {
   ClimbingFinger.ring => 'serdeczny',
   ClimbingFinger.little => 'mały',
 };
-
-class _CounterChip extends StatelessWidget {
-  const _CounterChip({required this.label});
-  final String label;
-  @override
-  Widget build(BuildContext context) =>
-      Chip(label: Text(label), visualDensity: VisualDensity.compact);
-}
