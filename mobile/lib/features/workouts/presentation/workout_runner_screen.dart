@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' show max;
 
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -7,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../../app/providers.dart';
+import '../../../core/database/app_database.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../core/widgets/training_ui.dart';
@@ -14,12 +16,18 @@ import '../../boards/widgets/board_map.dart';
 import '../../media/workout_video_player.dart';
 import '../domain/models.dart';
 import '../domain/workout_engine.dart';
+import 'training_signals.dart';
 
 /// Interactive workout runner. The countdown is driven by absolute phase
 /// deadlines and every state transition is cached locally for offline resume.
 class WorkoutRunnerScreen extends ConsumerStatefulWidget {
-  const WorkoutRunnerScreen({required this.workoutId, super.key});
+  const WorkoutRunnerScreen({
+    required this.workoutId,
+    this.resumeSessionId,
+    super.key,
+  });
   final String workoutId;
+  final String? resumeSessionId;
 
   @override
   ConsumerState<WorkoutRunnerScreen> createState() =>
@@ -28,6 +36,11 @@ class WorkoutRunnerScreen extends ConsumerStatefulWidget {
 
 class _WorkoutRunnerScreenState extends ConsumerState<WorkoutRunnerScreen>
     with WidgetsBindingObserver {
+  static const _soundPreference = 'training.sound';
+  late final AppDatabase _database;
+  late final TrainingSignals _signals;
+  bool _sound = true;
+  bool _backgrounded = false;
   WorkoutSession? _session;
   Timer? _ticker;
   int _remainingSeconds = 0;
@@ -39,6 +52,8 @@ class _WorkoutRunnerScreenState extends ConsumerState<WorkoutRunnerScreen>
   @override
   void initState() {
     super.initState();
+    _database = ref.read(databaseProvider);
+    _signals = ref.read(trainingSignalsProvider)..prepare();
     WidgetsBinding.instance.addObserver(this);
     _ticker = Timer.periodic(
       const Duration(milliseconds: 250),
@@ -49,9 +64,11 @@ class _WorkoutRunnerScreenState extends ConsumerState<WorkoutRunnerScreen>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _backgrounded = false;
     if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.hidden ||
         state == AppLifecycleState.detached) {
+      _backgrounded = true;
       _pauseForBackground();
     }
   }
@@ -65,42 +82,81 @@ class _WorkoutRunnerScreenState extends ConsumerState<WorkoutRunnerScreen>
       return;
     }
 
-    final database = ref.read(databaseProvider);
-    final last = await database.getLastSession();
-    WorkoutSession session;
+    _sound = await _database.getPreference(_soundPreference) != 'off';
+    final last = await _database.getLastSession();
+    if (!mounted) return;
     if (last == null ||
         last.templateId != workout.id ||
         (last.status != 'active' && last.status != 'completed') ||
         last.exerciseIndex < 0 ||
         last.exerciseIndex >= workout.exercises.length) {
-      if (mounted) {
-        setState(() {
-          _session = null;
-          _remainingSeconds = 0;
-          _loading = false;
-        });
-      }
+      setState(() => _loading = false);
       return;
     }
 
-    session = last.isPaused || last.phase == WorkoutPhase.completed
-        ? last
-        : WorkoutEngine.reconcile(
-            session: last,
-            template: workout,
-            now: DateTime.now().toUtc(),
-          );
-    await database.saveSession(session);
-    if (!mounted) return;
+    final now = DateTime.now().toUtc();
+    var session = WorkoutEngine.reconcile(
+      session: last,
+      template: workout,
+      now: now,
+    );
+    if (_backgrounded) {
+      session = WorkoutEngine.pause(session, now);
+    } else if (session.id == widget.resumeSessionId && session.isPaused) {
+      session = WorkoutEngine.resume(session, now);
+    }
+    _loading = false;
+    _updateTimer(session, WorkoutEngine.remainingSeconds(session, now));
+    if (session != last) await _persist(session);
+  }
+
+  void _updateTimer(
+    WorkoutSession session,
+    int remaining, {
+    bool entering = false,
+    bool signal = false,
+  }) {
     setState(() {
       _session = session;
-      _remainingSeconds = WorkoutEngine.remainingSeconds(
-        session,
-        DateTime.now().toUtc(),
-      );
-      _loading = false;
+      _remainingSeconds = remaining;
     });
+    _signals.keepAwake(
+      !session.isPaused && session.phase != WorkoutPhase.completed,
+    );
+    if (_sound && signal && !session.isPaused) {
+      final cue = trainingCue(session.phase, remaining, entering: entering);
+      if (cue != null) _signals.play(cue);
+    }
   }
+
+  Future<void> _extendRest() async {
+    final current = _session;
+    if (current == null) return;
+    final now = DateTime.now().toUtc();
+    final updated = WorkoutEngine.extendRest(current, now);
+    if (current == updated) return;
+    _updateTimer(updated, WorkoutEngine.remainingSeconds(updated, now));
+    await _persist(updated);
+  }
+
+  Widget _soundButton() => IconButton(
+    tooltip: _sound ? 'Wycisz sygnały' : 'Włącz sygnały',
+    icon: Icon(_sound ? Icons.volume_up_rounded : Icons.volume_off_rounded),
+    onPressed: () async {
+      setState(() => _sound = !_sound);
+      try {
+        await _database.setPreference(_soundPreference, _sound ? 'on' : 'off');
+      } catch (_) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Ustawienie dźwięku obowiązuje tylko w tej sesji.'),
+            ),
+          );
+        }
+      }
+    },
+  );
 
   Future<void> _startWorkout() async {
     final workout = ref
@@ -121,10 +177,12 @@ class _WorkoutRunnerScreenState extends ConsumerState<WorkoutRunnerScreen>
       now: now,
     );
     if (!mounted) return;
-    setState(() {
-      _session = session;
-      _remainingSeconds = WorkoutEngine.remainingSeconds(session, now);
-    });
+    _updateTimer(
+      session,
+      WorkoutEngine.remainingSeconds(session, now),
+      entering: true,
+      signal: true,
+    );
     await _persist(session);
   }
 
@@ -136,8 +194,7 @@ class _WorkoutRunnerScreenState extends ConsumerState<WorkoutRunnerScreen>
     if (workout == null ||
         current == null ||
         current.isPaused ||
-        current.phase == WorkoutPhase.completed ||
-        _persisting) {
+        current.phase == WorkoutPhase.completed) {
       return;
     }
 
@@ -149,19 +206,16 @@ class _WorkoutRunnerScreenState extends ConsumerState<WorkoutRunnerScreen>
     );
     final changed = _sessionChanged(current, reconciled);
     final remaining = WorkoutEngine.remainingSeconds(reconciled, now);
+    if (changed || remaining != _remainingSeconds) {
+      _updateTimer(reconciled, remaining, entering: changed, signal: true);
+    }
     if (changed) {
-      setState(() {
-        _session = reconciled;
-        _remainingSeconds = remaining;
-      });
       if (reconciled.phase == WorkoutPhase.completed) {
         unawaited(HapticFeedback.heavyImpact());
       } else {
         unawaited(HapticFeedback.mediumImpact());
       }
       unawaited(_persist(reconciled));
-    } else if (remaining != _remainingSeconds && mounted) {
-      setState(() => _remainingSeconds = remaining);
     }
   }
 
@@ -182,7 +236,8 @@ class _WorkoutRunnerScreenState extends ConsumerState<WorkoutRunnerScreen>
       while (_pendingSessionSave != null) {
         final snapshot = _pendingSessionSave!;
         _pendingSessionSave = null;
-        await ref.read(databaseProvider).saveSession(snapshot);
+        await _database.saveSession(snapshot);
+        if (mounted) ref.invalidate(lastSessionProvider);
       }
     } catch (error) {
       if (mounted) {
@@ -209,13 +264,7 @@ class _WorkoutRunnerScreenState extends ConsumerState<WorkoutRunnerScreen>
     }
     final paused = WorkoutEngine.pause(current, DateTime.now().toUtc());
     if (!mounted) return;
-    setState(() {
-      _session = paused;
-      _remainingSeconds = WorkoutEngine.remainingSeconds(
-        paused,
-        DateTime.now().toUtc(),
-      );
-    });
+    _updateTimer(paused, paused.pausedRemainingSeconds!);
     await _persist(paused);
   }
 
@@ -233,10 +282,7 @@ class _WorkoutRunnerScreenState extends ConsumerState<WorkoutRunnerScreen>
     final updated = current.isPaused
         ? WorkoutEngine.resume(current, now)
         : WorkoutEngine.pause(current, now);
-    setState(() {
-      _session = updated;
-      _remainingSeconds = WorkoutEngine.remainingSeconds(updated, now);
-    });
+    _updateTimer(updated, WorkoutEngine.remainingSeconds(updated, now));
     await _persist(updated);
   }
 
@@ -258,10 +304,12 @@ class _WorkoutRunnerScreenState extends ConsumerState<WorkoutRunnerScreen>
       template: workout,
       now: now,
     );
-    setState(() {
-      _session = updated;
-      _remainingSeconds = WorkoutEngine.remainingSeconds(updated, now);
-    });
+    _updateTimer(
+      updated,
+      WorkoutEngine.remainingSeconds(updated, now),
+      entering: true,
+      signal: true,
+    );
     await _persist(updated);
   }
 
@@ -302,7 +350,8 @@ class _WorkoutRunnerScreenState extends ConsumerState<WorkoutRunnerScreen>
         updatedAt: DateTime.now().toUtc(),
         status: 'recorded',
       );
-      await ref.read(databaseProvider).saveSession(recorded);
+      await _database.saveSession(recorded);
+      if (mounted) ref.invalidate(lastSessionProvider);
       if (mounted) context.go('/progress');
     } catch (error) {
       if (mounted) {
@@ -324,21 +373,14 @@ class _WorkoutRunnerScreenState extends ConsumerState<WorkoutRunnerScreen>
         !current.isPaused &&
         current.phase != WorkoutPhase.completed) {
       final paused = WorkoutEngine.pause(current, DateTime.now().toUtc());
-      unawaited(_saveOnDispose(paused));
+      unawaited(_persist(paused));
     }
     super.dispose();
   }
 
-  Future<void> _saveOnDispose(WorkoutSession session) async {
-    try {
-      await ref.read(databaseProvider).saveSession(session);
-    } catch (_) {
-      // The app may be tearing down its ProviderScope at the same time.
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
+    ref.watch(trainingSignalsProvider);
     final state = ref.watch(appControllerProvider);
     final workout = state.workoutById(widget.workoutId);
     if (_loading) {
@@ -363,7 +405,10 @@ class _WorkoutRunnerScreenState extends ConsumerState<WorkoutRunnerScreen>
     if (session == null) {
       final firstExercise = workout.exercises.first;
       return Scaffold(
-        appBar: AppBar(title: const Text('Przygotowanie')),
+        appBar: AppBar(
+          title: const Text('Przygotowanie'),
+          actions: [_soundButton()],
+        ),
         bottomNavigationBar: ActionBar(
           child: FilledButton.icon(
             onPressed: _startWorkout,
@@ -445,16 +490,14 @@ class _WorkoutRunnerScreenState extends ConsumerState<WorkoutRunnerScreen>
         ? index + 1
         : index;
     final exercise = workout.exercises[displayIndex];
-    final displaySetNumber = isExerciseRest
-        ? 1
-        : (isSetRest ? session.setNumber + 1 : session.setNumber);
+    final displaySetNumber = session.displaySetNumber;
     final displayRepNumber = isExerciseRest || isSetRest
         ? 1
         : (isRepRest ? session.repNumber + 1 : session.repNumber);
     final phaseTitle = phaseLabel(session.phase.name);
     final timerText = formatClock(_remainingSeconds);
     final selectedHolds = exercise.holdsForSet(displaySetNumber).toSet();
-    final phaseDuration = switch (session.phase) {
+    final plannedDuration = switch (session.phase) {
       WorkoutPhase.warmup => workout.warmupSeconds,
       WorkoutPhase.hang => exercise.hangSeconds,
       WorkoutPhase.repRest => workout.exercises[index].restSeconds,
@@ -462,6 +505,13 @@ class _WorkoutRunnerScreenState extends ConsumerState<WorkoutRunnerScreen>
       WorkoutPhase.exerciseRest => workout.exercises[index].setRestSeconds,
       WorkoutPhase.completed => 0,
     };
+    // Keep progress moving even when extra rest exceeds the original duration.
+    final phaseDuration = session.phase.isRest
+        ? max(
+            plannedDuration,
+            WorkoutEngine.remainingSeconds(session, session.updatedAt),
+          )
+        : plannedDuration;
     final progress = phaseDuration <= 0
         ? 1.0
         : (1 - (_remainingSeconds / phaseDuration)).clamp(0.0, 1.0).toDouble();
@@ -482,282 +532,337 @@ class _WorkoutRunnerScreenState extends ConsumerState<WorkoutRunnerScreen>
         : next.phase == WorkoutPhase.completed
         ? 'Koniec treningu'
         : '${phaseLabel(next.phase.name)} • ${WorkoutEngine.remainingSeconds(next, next.updatedAt)} s';
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(workout.name, maxLines: 1, overflow: TextOverflow.ellipsis),
-        actions: [
-          IconButton(
-            tooltip: 'Szczegóły planu',
-            onPressed: () async {
-              final router = GoRouter.of(context);
-              await _pauseForBackground();
-              if (!mounted) return;
-              router.push('/workouts/${workout.id}');
-            },
-            icon: const Icon(Icons.info_outline_rounded),
+    final pauseButton = FilledButton.icon(
+      onPressed: _togglePause,
+      icon: Icon(
+        session.isPaused ? Icons.play_arrow_rounded : Icons.pause_rounded,
+      ),
+      label: Text(session.isPaused ? 'Wznów' : 'Pauza'),
+    );
+    final skipButton = OutlinedButton.icon(
+      onPressed: _skipPhase,
+      icon: const Icon(Icons.skip_next_rounded),
+      label: const Text('Pomiń etap'),
+    );
+    final extraRest = TextButton.icon(
+      onPressed: _extendRest,
+      icon: const Icon(Icons.more_time_rounded),
+      label: const Text('+15 s przerwy'),
+    );
+    final landscape =
+        !isDone && MediaQuery.orientationOf(context) == Orientation.landscape;
+    final clock = TweenAnimationBuilder<double>(
+      key: ValueKey(finalSeconds ? _remainingSeconds : 0),
+      tween: Tween(begin: finalSeconds && !reduceMotion ? 1.045 : 1.0, end: 1),
+      duration: reduceMotion
+          ? Duration.zero
+          : const Duration(milliseconds: 270),
+      curve: Curves.easeOutCubic,
+      builder: (context, scale, child) =>
+          Transform.scale(scale: scale, child: child),
+      child: FittedBox(
+        fit: landscape ? BoxFit.contain : BoxFit.scaleDown,
+        child: Text(
+          timerText,
+          style: TextStyle(
+            fontWeight: FontWeight.w900,
+            fontSize: 116,
+            height: landscape ? 1.05 : null,
+            letterSpacing: -4,
+            fontFeatures: const [FontFeature.tabularFigures()],
+            color: active ? AppTheme.ink : AppTheme.accent,
           ),
-        ],
+        ),
       ),
-      bottomNavigationBar: ActionBar(
-        child: isDone
-            ? FilledButton.icon(
-                onPressed: _savingCompletion ? null : _confirmComplete,
-                icon: const Icon(Icons.check_circle_outline_rounded),
-                label: Text(
-                  _savingCompletion ? 'Zapisywanie…' : 'Zapisz w historii',
-                ),
-              )
-            : Row(
-                children: [
-                  Expanded(
-                    child: FilledButton.icon(
-                      onPressed: _togglePause,
-                      icon: Icon(
-                        session.isPaused
-                            ? Icons.play_arrow_rounded
-                            : Icons.pause_rounded,
-                      ),
-                      label: Text(session.isPaused ? 'Wznów' : 'Pauza'),
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: OutlinedButton.icon(
-                      onPressed: _skipPhase,
-                      icon: const Icon(Icons.skip_next_rounded),
-                      label: const Text('Pomiń etap'),
-                    ),
-                  ),
-                ],
-              ),
-      ),
-      body: ListView(
-        padding: const EdgeInsets.fromLTRB(18, 8, 18, 24),
-        children: [
-          if (isDone) ...[
-            const SizedBox(height: 28),
-            TweenAnimationBuilder<double>(
-              duration: reduceMotion
-                  ? Duration.zero
-                  : const Duration(milliseconds: 500),
-              tween: Tween(begin: reduceMotion ? 1.0 : 0.0, end: 1),
-              curve: Curves.easeOutBack,
-              builder: (context, scale, child) =>
-                  Transform.scale(scale: scale, child: child),
-              child: Icon(
-                Icons.check_circle_rounded,
-                size: 88,
-                color: theme.colorScheme.primary,
-              ),
-            ),
-            const SizedBox(height: 12),
-            Text(
-              'Trening ukończony',
-              textAlign: TextAlign.center,
-              style: theme.textTheme.headlineMedium,
-            ),
-            const SizedBox(height: 24),
-            Reveal(
-              delay: const Duration(milliseconds: 100),
-              child: Card(
-                child: Padding(
-                  padding: const EdgeInsets.all(18),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Caption('Podsumowanie planu'),
-                      const SizedBox(height: 10),
-                      Text(workout.name, style: theme.textTheme.titleLarge),
-                      if (board != null)
-                        Text(board.name, style: theme.textTheme.bodySmall),
-                      const SizedBox(height: 16),
-                      Wrap(
-                        spacing: 24,
-                        runSpacing: 10,
-                        children: [
-                          Metric('${workout.exerciseCount}', 'Ćwiczenia'),
-                          Metric(
-                            '${workout.exercises.fold(0, (n, e) => n + e.sets)}',
-                            'Serie',
-                          ),
-                          Metric(
-                            '${workout.exercises.fold(0, (n, e) => n + e.sets * e.reps)}',
-                            'Powtórzenia',
-                          ),
-                        ],
-                      ),
-                    ],
+    );
+    final timer = TweenAnimationBuilder<double>(
+      key: ValueKey((session.phase, session.isPaused)),
+      duration: reduceMotion
+          ? Duration.zero
+          : const Duration(milliseconds: 200),
+      curve: Curves.easeOutCubic,
+      tween: Tween(begin: reduceMotion ? 1.0 : .97, end: 1),
+      builder: (context, value, child) =>
+          Transform.scale(scale: value, child: child),
+      child: Container(
+        padding: EdgeInsets.all(landscape ? 14 : 20),
+        decoration: BoxDecoration(
+          color: active ? AppTheme.accent : const Color(0xFF202527),
+          borderRadius: BorderRadius.circular(22),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Semantics(
+              liveRegion: true,
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  session.isPaused ? 'Pauza • $phaseTitle' : phaseTitle,
+                  textAlign: TextAlign.center,
+                  style: theme.textTheme.headlineMedium?.copyWith(
+                    color: active ? AppTheme.ink : Colors.white,
                   ),
                 ),
               ),
             ),
-            const SizedBox(height: 16),
-            const Text(
-              'Zapisz trening, aby zobaczyć go w historii.',
-              textAlign: TextAlign.center,
-            ),
-          ] else ...[
+            if (landscape) Expanded(child: clock) else clock,
             TweenAnimationBuilder<double>(
-              key: ValueKey((session.phase, session.isPaused)),
-              duration: reduceMotion
+              // Reset on a new phase instead of animating backwards across the whole bar.
+              key: ValueKey((
+                session.phase,
+                index,
+                session.setNumber,
+                session.repNumber,
+              )),
+              tween: Tween(end: progress),
+              duration: reduceMotion || session.isPaused
                   ? Duration.zero
-                  : const Duration(milliseconds: 200),
+                  : const Duration(milliseconds: 300),
               curve: Curves.easeOutCubic,
-              tween: Tween(begin: reduceMotion ? 1.0 : .97, end: 1),
-              builder: (context, value, child) =>
-                  Transform.scale(scale: value, child: child),
-              child: Container(
-                padding: const EdgeInsets.all(20),
-                decoration: BoxDecoration(
-                  color: active ? AppTheme.accent : const Color(0xFF202527),
-                  borderRadius: BorderRadius.circular(22),
+              builder: (context, value, _) => LinearProgressIndicator(
+                value: value,
+                minHeight: 9,
+                borderRadius: BorderRadius.circular(8),
+                color: active ? AppTheme.ink : AppTheme.accent,
+                backgroundColor: active ? Colors.black26 : Colors.white24,
+              ),
+            ),
+            SizedBox(height: landscape ? 8 : 14),
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(
+                'Dalej • $nextLabel',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  color: active ? AppTheme.ink : Colors.white,
+                  fontWeight: FontWeight.w600,
                 ),
-                child: Column(
-                  children: [
-                    Semantics(
-                      liveRegion: true,
-                      child: Text(
-                        session.isPaused ? 'Pauza • $phaseTitle' : phaseTitle,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
 
-                        textAlign: TextAlign.center,
-                        style: theme.textTheme.headlineMedium?.copyWith(
-                          color: active ? AppTheme.ink : Colors.white,
-                        ),
-                      ),
-                    ),
-                    TweenAnimationBuilder<double>(
-                      key: ValueKey(finalSeconds ? _remainingSeconds : 0),
-                      tween: Tween(
-                        begin: finalSeconds && !reduceMotion ? 1.045 : 1.0,
-                        end: 1,
-                      ),
-                      duration: reduceMotion
-                          ? Duration.zero
-                          : const Duration(milliseconds: 270),
-                      curve: Curves.easeOutCubic,
-                      builder: (context, scale, child) =>
-                          Transform.scale(scale: scale, child: child),
-                      child: FittedBox(
-                        fit: BoxFit.scaleDown,
-                        child: Text(
-                          timerText,
-                          style: TextStyle(
-                            fontWeight: FontWeight.w900,
-                            fontSize: 116,
-                            letterSpacing: -4,
-                            fontFeatures: const [FontFeature.tabularFigures()],
-                            color: active ? AppTheme.ink : AppTheme.accent,
-                          ),
-                        ),
-                      ),
-                    ),
-                    TweenAnimationBuilder<double>(
-                      // Reset on a new phase instead of animating backwards across the whole bar.
-                      key: ValueKey((
-                        session.phase,
-                        index,
-                        session.setNumber,
-                        session.repNumber,
-                      )),
-                      tween: Tween(end: progress),
-                      duration: reduceMotion || session.isPaused
-                          ? Duration.zero
-                          : const Duration(milliseconds: 300),
-                      curve: Curves.easeOutCubic,
-                      builder: (context, value, _) => LinearProgressIndicator(
-                        value: value,
-                        minHeight: 9,
-                        borderRadius: BorderRadius.circular(8),
-                        color: active ? AppTheme.ink : AppTheme.accent,
-                        backgroundColor: active
-                            ? Colors.black26
-                            : Colors.white24,
-                      ),
-                    ),
-                    const SizedBox(height: 14),
+    Widget landscapeBody() => SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+        child: Row(
+          children: [
+            Expanded(flex: 2, child: timer),
+            const SizedBox(width: 16),
+            Expanded(
+              child: SingleChildScrollView(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
                     Text(
-                      'Dalej • $nextLabel',
+                      'Seria $displaySetNumber/${exercise.sets}  ·  Powt. $displayRepNumber/${exercise.reps}',
                       textAlign: TextAlign.center,
-                      style: TextStyle(
-                        color: active ? AppTheme.ink : Colors.white,
-                        fontWeight: FontWeight.w600,
-                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    pauseButton,
+                    if (session.phase.isRest)
+                      extraRest
+                    else
+                      const SizedBox(height: 10),
+                    skipButton,
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    Widget portraitBody() => ListView(
+      padding: const EdgeInsets.fromLTRB(18, 8, 18, 24),
+      children: [
+        if (isDone) ...[
+          const SizedBox(height: 28),
+          TweenAnimationBuilder<double>(
+            duration: reduceMotion
+                ? Duration.zero
+                : const Duration(milliseconds: 500),
+            tween: Tween(begin: reduceMotion ? 1.0 : 0.0, end: 1),
+            curve: Curves.easeOutBack,
+            builder: (context, scale, child) =>
+                Transform.scale(scale: scale, child: child),
+            child: Icon(
+              Icons.check_circle_rounded,
+              size: 88,
+              color: theme.colorScheme.primary,
+            ),
+          ),
+          const SizedBox(height: 12),
+          Text(
+            'Trening ukończony',
+            textAlign: TextAlign.center,
+            style: theme.textTheme.headlineMedium,
+          ),
+          const SizedBox(height: 24),
+          Reveal(
+            delay: const Duration(milliseconds: 100),
+            child: Card(
+              child: Padding(
+                padding: const EdgeInsets.all(18),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Caption('Podsumowanie planu'),
+                    const SizedBox(height: 10),
+                    Text(workout.name, style: theme.textTheme.titleLarge),
+                    if (board != null)
+                      Text(board.name, style: theme.textTheme.bodySmall),
+                    const SizedBox(height: 16),
+                    Wrap(
+                      spacing: 24,
+                      runSpacing: 10,
+                      children: [
+                        Metric('${workout.exerciseCount}', 'Ćwiczenia'),
+                        Metric(
+                          '${workout.exercises.fold(0, (n, e) => n + e.sets)}',
+                          'Serie',
+                        ),
+                        Metric(
+                          '${workout.exercises.fold(0, (n, e) => n + e.sets * e.reps)}',
+                          'Powtórzenia',
+                        ),
+                      ],
                     ),
                   ],
                 ),
               ),
             ),
-            const SizedBox(height: 20),
-            Caption(
-              '${isExerciseRest || isWarmup ? 'Następne ćwiczenie' : 'Ćwiczenie'} ${displayIndex + 1}/${workout.exercises.length}',
-            ),
-            const SizedBox(height: 6),
-            Text(exercise.name, style: theme.textTheme.titleLarge),
-            const SizedBox(height: 14),
-            Wrap(
-              spacing: 24,
-              runSpacing: 10,
-              children: [
-                Metric('$displaySetNumber/${exercise.sets}', 'Seria'),
-                Metric('$displayRepNumber/${exercise.reps}', 'Powtórzenie'),
-                Metric('${exercise.hangSeconds} s', 'Zwis'),
-              ],
-            ),
-            const SizedBox(height: 16),
-            if (board != null) ...[
-              Text(
-                'Ustawienie chwytów',
-                style: Theme.of(context).textTheme.titleMedium,
-              ),
-              const SizedBox(height: 8),
-              BoardMap(board: board, selectedHoldIds: selectedHolds),
-              const SizedBox(height: 8),
-              ...selectedHolds.map((holdId) {
-                final hold = board.holds
-                    .where((item) => item.id == holdId)
-                    .firstOrNull;
-                final assignment = exercise.assignmentForHold(holdId);
-                final left = assignment == null || !assignment.leftHand.enabled
-                    ? 'wyłączona'
-                    : assignment.leftHand.fingers.map(_fingerLabel).join(', ');
-                final right =
-                    assignment == null || !assignment.rightHand.enabled
-                    ? 'wyłączona'
-                    : assignment.rightHand.fingers.map(_fingerLabel).join(', ');
-                return ListTile(
-                  dense: true,
-                  contentPadding: EdgeInsets.zero,
-                  leading: const Icon(Icons.back_hand_outlined),
-                  title: Text(hold?.label ?? holdId),
-                  subtitle: Text(
-                    [
-                      if (assignment?.leftHand.enabled ?? false) 'Lewa • $left',
-                      if (assignment?.rightHand.enabled ?? false)
-                        'Prawa • $right',
-                    ].join('\n'),
-                  ),
-                );
-              }),
+          ),
+          const SizedBox(height: 16),
+          const Text(
+            'Zapisz trening, aby zobaczyć go w historii.',
+            textAlign: TextAlign.center,
+          ),
+        ] else ...[
+          timer,
+          if (session.phase.isRest) extraRest,
+          const SizedBox(height: 20),
+          Caption(
+            '${isExerciseRest || isWarmup ? 'Następne ćwiczenie' : 'Ćwiczenie'} ${displayIndex + 1}/${workout.exercises.length}',
+          ),
+          const SizedBox(height: 6),
+          Text(exercise.name, style: theme.textTheme.titleLarge),
+          const SizedBox(height: 14),
+          Wrap(
+            spacing: 24,
+            runSpacing: 10,
+            children: [
+              Metric('$displaySetNumber/${exercise.sets}', 'Seria'),
+              Metric('$displayRepNumber/${exercise.reps}', 'Powtórzenie'),
+              Metric('${exercise.hangSeconds} s', 'Zwis'),
             ],
-            Text(exercise.description, style: theme.textTheme.bodyMedium),
-          ],
-          if (workout.hasVideo && workout.serverId != null) ...[
-            const SizedBox(height: 18),
-            WorkoutVideoPlayer(
-              workoutId: workout.serverId!,
-              version:
-                  workout.serverVersion ?? workout.activeServerVersion ?? 1,
-            ),
-          ],
-          if (!isDone) ...[
-            const SizedBox(height: 16),
+          ),
+          const SizedBox(height: 16),
+          if (board != null) ...[
             Text(
-              'Postęp zapisuje się na tym urządzeniu.',
-              style: theme.textTheme.bodySmall,
-              textAlign: TextAlign.center,
+              'Ustawienie chwytów',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+            const SizedBox(height: 8),
+            BoardMap(board: board, selectedHoldIds: selectedHolds),
+            const SizedBox(height: 8),
+            ...selectedHolds.map((holdId) {
+              final hold = board.holds
+                  .where((item) => item.id == holdId)
+                  .firstOrNull;
+              final assignment = exercise.assignmentForHold(holdId);
+              final left = assignment == null || !assignment.leftHand.enabled
+                  ? 'wyłączona'
+                  : assignment.leftHand.fingers.map(_fingerLabel).join(', ');
+              final right = assignment == null || !assignment.rightHand.enabled
+                  ? 'wyłączona'
+                  : assignment.rightHand.fingers.map(_fingerLabel).join(', ');
+              return ListTile(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.back_hand_outlined),
+                title: Text(hold?.label ?? holdId),
+                subtitle: Text(
+                  [
+                    if (assignment?.leftHand.enabled ?? false) 'Lewa • $left',
+                    if (assignment?.rightHand.enabled ?? false)
+                      'Prawa • $right',
+                  ].join('\n'),
+                ),
+              );
+            }),
+          ],
+          Text(exercise.description, style: theme.textTheme.bodyMedium),
+        ],
+        if (workout.hasVideo && workout.serverId != null) ...[
+          const SizedBox(height: 18),
+          WorkoutVideoPlayer(
+            workoutId: workout.serverId!,
+            version: workout.serverVersion ?? workout.activeServerVersion ?? 1,
+          ),
+        ],
+        if (!isDone) ...[
+          const SizedBox(height: 16),
+          Text(
+            'Postęp zapisuje się na tym urządzeniu.',
+            style: theme.textTheme.bodySmall,
+            textAlign: TextAlign.center,
+          ),
+        ],
+      ],
+    );
+
+    return PopScope(
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) unawaited(_pauseForBackground());
+      },
+      child: Scaffold(
+        appBar: AppBar(
+          title: Text(
+            landscape ? exercise.name : workout.name,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+          actions: [
+            if (!isDone) _soundButton(),
+            IconButton(
+              tooltip: 'Szczegóły planu',
+              onPressed: () async {
+                final router = GoRouter.of(context);
+                await _pauseForBackground();
+                if (!mounted) return;
+                router.push('/workouts/${workout.id}');
+              },
+              icon: const Icon(Icons.info_outline_rounded),
             ),
           ],
-        ],
+        ),
+        bottomNavigationBar: landscape
+            ? null
+            : ActionBar(
+                child: isDone
+                    ? FilledButton.icon(
+                        onPressed: _savingCompletion ? null : _confirmComplete,
+                        icon: const Icon(Icons.check_circle_outline_rounded),
+                        label: Text(
+                          _savingCompletion
+                              ? 'Zapisywanie…'
+                              : 'Zapisz w historii',
+                        ),
+                      )
+                    : Row(
+                        children: [
+                          Expanded(child: pauseButton),
+                          const SizedBox(width: 10),
+                          Expanded(child: skipButton),
+                        ],
+                      ),
+              ),
+        body: landscape ? landscapeBody() : portraitBody(),
       ),
     );
   }

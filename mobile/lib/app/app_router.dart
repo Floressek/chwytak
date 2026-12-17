@@ -83,8 +83,10 @@ final routerProvider = Provider<GoRouter>((ref) {
       ),
       GoRoute(
         path: '/workouts/:id/run',
-        builder: (context, state) =>
-            WorkoutRunnerScreen(workoutId: state.pathParameters['id']!),
+        builder: (context, state) => WorkoutRunnerScreen(
+          workoutId: state.pathParameters['id']!,
+          resumeSessionId: state.extra as String?,
+        ),
       ),
     ],
   );

@@ -15,6 +15,7 @@ class ChwytakApp extends ConsumerWidget {
     final router = ref.watch(routerProvider);
     return MaterialApp.router(
       title: 'Chwytak',
+      builder: (context, child) => _LaunchTransition(child: child!),
       debugShowCheckedModeBanner: false,
       theme: AppTheme.light(),
       darkTheme: AppTheme.dark(),
@@ -23,6 +24,53 @@ class ChwytakApp extends ConsumerWidget {
       locale: const Locale('pl', 'PL'),
       supportedLocales: const [Locale('pl', 'PL'), Locale('en', 'US')],
       localizationsDelegates: GlobalMaterialLocalizations.delegates,
+    );
+  }
+}
+
+class _LaunchTransition extends StatelessWidget {
+  const _LaunchTransition({required this.child});
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        child,
+        IgnorePointer(
+          child: TweenAnimationBuilder<double>(
+            tween: Tween(begin: reduceMotion ? 1.0 : 0.0, end: 1),
+            duration: reduceMotion
+                ? Duration.zero
+                : const Duration(milliseconds: 540),
+            child: Image.asset(
+              'assets/brand/chwytak.png',
+              width: 168,
+              excludeFromSemantics: true,
+            ),
+            builder: (context, value, mark) {
+              if (value == 1) return const SizedBox.shrink();
+              return Opacity(
+                opacity:
+                    1 -
+                    const Interval(
+                      .35,
+                      1,
+                      curve: Curves.easeInOut,
+                    ).transform(value),
+                child: ColoredBox(
+                  color: const Color(0xFF0D0E10),
+                  child: Center(
+                    child: Transform.scale(scale: 1 + .14 * value, child: mark),
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+      ],
     );
   }
 }

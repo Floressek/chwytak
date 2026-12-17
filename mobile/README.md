@@ -70,7 +70,10 @@ Typowe źródła błędu `Google Sign-In`: Web Client ID nie ustawiony albo inny
 - Logowanie: `google_sign_in` otrzymuje Google ID token; backend wymienia go na access/refresh token Chwytaka. Refresh token jest przechowywany przez `flutter_secure_storage`; access token pozostaje w pamięci procesu.
 - Katalog: po zalogowaniu aplikacja stronicuje `GET /hangboards` i `GET /workouts` aż do pobrania wszystkich wyników. Odrębne błędy endpointów nie blokują pozostałych zasobów. Dla dwóch wspieranych tablic aplikacja zapisuje lokalnie najnowszą opublikowaną geometrię, klasyfikację i numer wersji; korzysta z podpisanego `image_url` z backendu, a po jego wygaśnięciu lub offline wraca do wbudowanego zdjęcia.
 - Edycja: aplikacja wysyła nową wersję prywatnego planu przez `POST /workouts/{id}/versions`; nagłówek `If-Match` wskazuje aktywną wersję bazową.
-- Wykonanie: użytkownik najpierw naciska „Rozpocznij trening”. Aktywny timer prowadzi przez rozgrzewkę, zwisy, odpoczynek między powtórzeniami, serie i kolejne ćwiczenia. Po zakończeniu użytkownik potwierdza zapis wykonania w historii.
+- W edytorze dotknij palców na rysunku dłoni, żeby przypisać je do chwytu. Każdą rękę można wyłączyć osobno.
+- Przycisk **Rozpocznij trening** uruchamia lokalny timer. Obróć telefon poziomo, żeby powiększyć zegar. Podczas odliczania ekran pozostaje włączony. Przycisk **+15 s przerwy** wydłuża tylko bieżący odpoczynek.
+- Przed zwisem usłyszysz krótkie sygnały w ostatnich trzech sekundach rozgrzewki lub przerwy. Wyższy ton oznacza początek zwisu, a dwa opadające tony oznaczają odpoczynek lub koniec planu. Przy krótkiej przerwie pierwszeństwo ma sygnał końca zwisu. Ikona głośnika włącza lub wycisza sygnały na tym urządzeniu.
+- Wyjście z ekranu treningu lub przełączenie aplikacji w tło zatrzymuje odliczanie. **Wznów trening** na ekranie głównym kontynuuje ostatnią przerwaną sesję. Po zakończeniu potwierdź zapis wykonania w historii.
 - Wideo: `GET /workouts/{id}/video?version=N` zwraca krótkotrwały podpisany URL z Cloudflare R2. `video_player` odtwarza zasób bezpośrednio z sieci; aplikacja nie zapisuje filmu jako lokalnego pliku.
 
 ## Offline i synchronizacja

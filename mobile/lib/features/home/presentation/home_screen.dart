@@ -11,6 +11,7 @@ import '../../../core/widgets/training_ui.dart';
 import '../../boards/widgets/board_map.dart';
 import '../../history/presentation/training_week.dart';
 import '../../workouts/domain/models.dart';
+import '../../workouts/domain/workout_engine.dart';
 
 class HomeScreen extends ConsumerWidget {
   const HomeScreen({super.key});
@@ -21,9 +22,20 @@ class HomeScreen extends ConsumerWidget {
     final today = DateTime.now();
     final selected = state.boardById(state.selectedBoardId);
     final last = state.lastWorkout;
-    final plan =
-        last ??
-        state.workouts.where((w) => w.boardId == selected?.id).firstOrNull;
+    final session = ref.watch(lastSessionProvider).asData?.value;
+    final interrupted = session != null && session.status == 'active'
+        ? state.workoutById(session.templateId)
+        : null;
+    final canResume =
+        interrupted != null &&
+        session!.exerciseIndex >= 0 &&
+        session.exerciseIndex < interrupted.exercises.length;
+    final plan = canResume
+        ? interrupted
+        : last ??
+              state.workouts
+                  .where((w) => w.boardId == selected?.id)
+                  .firstOrNull;
     final theme = Theme.of(context);
     final status = state.isAuthenticated ? 'Konto Google' : 'Tryb lokalny';
 
@@ -34,10 +46,13 @@ class HomeScreen extends ConsumerWidget {
           children: [
             Row(
               children: [
-                Icon(
-                  Icons.terrain_rounded,
-                  size: 34,
-                  color: theme.colorScheme.primary,
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(12),
+                  child: Image.asset(
+                    'assets/brand/chwytak.png',
+                    width: 44,
+                    excludeFromSemantics: true,
+                  ),
                 ),
                 const SizedBox(width: 8),
                 Expanded(
@@ -107,6 +122,7 @@ class HomeScreen extends ConsumerWidget {
                   plan: plan,
                   board: state.boardById(plan.boardId),
                   last: last != null,
+                  session: canResume ? session : null,
                 ),
               ),
               const SizedBox(height: 12),
@@ -198,15 +214,24 @@ class _PlanCard extends StatelessWidget {
     required this.plan,
     required this.board,
     required this.last,
+    required this.session,
   });
   final WorkoutTemplate plan;
   final BoardDefinition? board;
   final bool last;
+  final WorkoutSession? session;
 
   @override
   Widget build(BuildContext context) {
     final sets = plan.exercises.fold(0, (sum, e) => sum + e.sets);
-    void open() => context.push('/workouts/${plan.id}');
+    void open() {
+      if (session != null) {
+        context.push('/workouts/${plan.id}/run', extra: session!.id);
+      } else {
+        context.push('/workouts/${plan.id}');
+      }
+    }
+
     return Material(
       color: const Color(0xFF202527),
       borderRadius: BorderRadius.circular(22),
@@ -221,7 +246,11 @@ class _PlanCard extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Caption(
-                  last ? 'Ostatni plan' : 'Na Twoją tablicę',
+                  session != null
+                      ? 'Przerwany trening'
+                      : last
+                      ? 'Ostatni plan'
+                      : 'Na Twoją tablicę',
                   color: AppTheme.accent,
                 ),
                 const SizedBox(height: 10),
@@ -239,22 +268,40 @@ class _PlanCard extends StatelessWidget {
                   style: const TextStyle(color: Color(0xFFDBDEDC)),
                 ),
                 const SizedBox(height: 18),
-                Wrap(
-                  spacing: 18,
-                  runSpacing: 6,
-                  children: [
-                    _Fact(Icons.timer_outlined, '${plan.estimatedMinutes} min'),
-                    _Fact(Icons.layers_outlined, setsLabel(sets)),
-                    _Fact(
-                      Icons.repeat_rounded,
-                      '${plan.exercises.fold(0, (sum, e) => sum + e.sets * e.reps)} powt.',
-                    ),
-                  ],
-                ),
+                if (session case final current?)
+                  Text(
+                    [
+                      phaseLabel(current.phase.name),
+                      if (current.phase != WorkoutPhase.warmup)
+                        'Seria ${current.displaySetNumber}',
+                      if (current.isPaused)
+                        formatClock(current.pausedRemainingSeconds ?? 0),
+                    ].join('  ·  '),
+                    style: Theme.of(context).textTheme.titleMedium
+                        ?.copyWith(color: AppTheme.accent),
+                  )
+                else
+                  Wrap(
+                    spacing: 18,
+                    runSpacing: 6,
+                    children: [
+                      _Fact(
+                        Icons.timer_outlined,
+                        '${plan.estimatedMinutes} min',
+                      ),
+                      _Fact(Icons.layers_outlined, setsLabel(sets)),
+                      _Fact(
+                        Icons.repeat_rounded,
+                        '${plan.exercises.fold(0, (sum, e) => sum + e.sets * e.reps)} powt.',
+                      ),
+                    ],
+                  ),
                 const SizedBox(height: 20),
                 FilledButton.icon(
                   onPressed: open,
-                  label: const Text('Zobacz plan'),
+                  label: Text(
+                    session != null ? 'Wznów trening' : 'Zobacz plan',
+                  ),
                   icon: const Icon(Icons.arrow_forward_rounded),
                   iconAlignment: IconAlignment.end,
                 ),

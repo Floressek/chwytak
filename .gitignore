@@ -24,6 +24,7 @@ mobile/config/dev.json
 .claude/settings.local.json
 
 # Test, coverage and tool caches
+/temp/
 coverage.xml
 .coverage
 .coverage.*
@@ -38,6 +39,7 @@ htmlcov/
 # Flutter, Drift and IDE output
 mobile/build/
 mobile/.dart_tool/
+mobile/devtools_options.yaml
 mobile/.flutter-plugins-dependencies
 mobile/**/*.iml
 mobile/lib/core/database/app_database.g.dart

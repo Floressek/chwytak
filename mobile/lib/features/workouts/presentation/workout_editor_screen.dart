@@ -11,6 +11,7 @@ import '../../../core/utils/formatters.dart';
 import '../../../core/widgets/training_ui.dart';
 import '../../boards/widgets/board_map.dart';
 import '../domain/models.dart';
+import 'hand_picker.dart';
 
 const _uuid = Uuid();
 
@@ -722,7 +723,7 @@ class _WorkoutEditorScreenState extends ConsumerState<WorkoutEditorScreen> {
         ),
         const SizedBox(height: 4),
         Text(
-          'Ustaw lewą i prawą rękę niezależnie. Dla każdej ręki wybierz palce używane na tym konkretnym chwycie.',
+          'Dotknij palców, których używasz na chwycie. Wyłącz rękę, jeśli go nie trzyma.',
           style: Theme.of(context).textTheme.bodySmall,
         ),
         const SizedBox(height: 8),
@@ -787,38 +788,23 @@ class _WorkoutEditorScreenState extends ConsumerState<WorkoutEditorScreen> {
             _scheduleDraftSave();
           }),
         ),
-        if (config.enabled) ...[
-          Text(
-            'Wybierz palce:',
-            style: Theme.of(context).textTheme.labelMedium,
-          ),
-          const SizedBox(height: 5),
-          Wrap(
-            spacing: 6,
-            runSpacing: 4,
-            children: ClimbingFinger.values.map((finger) {
-              return FilterChip(
-                label: Text(_fingerLabel(finger)),
-                selected: config.fingers.contains(finger),
-                onSelected: (selected) => setState(() {
-                  draft.setFinger(holdId, leftHand, finger, selected);
-                  _scheduleDraftSave();
-                }),
+        if (config.enabled)
+          HandPicker(
+            leftHand: leftHand,
+            selected: config.fingers,
+            onToggle: (finger) => setState(() {
+              draft.setFinger(
+                holdId,
+                leftHand,
+                finger,
+                !config.fingers.contains(finger),
               );
-            }).toList(),
+              _scheduleDraftSave();
+            }),
           ),
-        ],
       ],
     );
   }
-
-  String _fingerLabel(ClimbingFinger finger) => switch (finger) {
-    ClimbingFinger.thumb => 'Kciuk',
-    ClimbingFinger.indexFinger => 'Wskazujący',
-    ClimbingFinger.middle => 'Środkowy',
-    ClimbingFinger.ring => 'Serdeczny',
-    ClimbingFinger.little => 'Mały',
-  };
 
   Widget _buildExerciseCard(
     _ExerciseDraft draft,

@@ -46,6 +46,21 @@ class WorkoutEngine {
     return (milliseconds / 1000).ceil();
   }
 
+  /// Extends only a live rest, keeping the subsecond part of its deadline.
+  static WorkoutSession extendRest(WorkoutSession session, DateTime now) {
+    if (!session.phase.isRest || remainingSeconds(session, now) <= 0) {
+      return session;
+    }
+    const extra = Duration(seconds: 15);
+    return session.copyWith(
+      updatedAt: now,
+      phaseEndsAt: session.phaseEndsAt?.add(extra),
+      pausedRemainingSeconds: session.isPaused
+          ? session.pausedRemainingSeconds! + extra.inSeconds
+          : null,
+    );
+  }
+
   static WorkoutSession pause(WorkoutSession session, DateTime now) {
     if (session.isPaused || session.phase == WorkoutPhase.completed) {
       return session;
@@ -257,4 +272,20 @@ class WorkoutEngine {
       status: 'active',
     );
   }
+}
+
+extension RestPhase on WorkoutPhase {
+  bool get isRest =>
+      this == WorkoutPhase.repRest ||
+      this == WorkoutPhase.setRest ||
+      this == WorkoutPhase.exerciseRest;
+}
+
+extension SessionDisplay on WorkoutSession {
+  /// During rest both the clock and the home card point to the upcoming set.
+  int get displaySetNumber => switch (phase) {
+    WorkoutPhase.exerciseRest => 1,
+    WorkoutPhase.setRest => setNumber + 1,
+    _ => setNumber,
+  };
 }

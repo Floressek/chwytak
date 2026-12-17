@@ -9,10 +9,23 @@ import 'package:chwytak/features/boards/widgets/board_map.dart';
 import 'package:chwytak/features/history/presentation/training_week.dart';
 import 'package:chwytak/features/workouts/domain/models.dart';
 import 'package:chwytak/features/workouts/domain/workout_catalog.dart';
+import 'package:chwytak/features/workouts/presentation/hand_picker.dart';
+import 'package:chwytak/features/workouts/presentation/training_signals.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:material_ui/material_ui.dart';
+
+class _Signals extends Fake implements TrainingSignals {
+  bool awake = false;
+  final cues = <TrainingCue>[];
+  @override
+  void prepare() {}
+  @override
+  void keepAwake(bool enabled) => awake = enabled;
+  @override
+  void play(TrainingCue cue) => cues.add(cue);
+}
 
 class _Controller extends AppController {
   String? deleted;
@@ -71,6 +84,7 @@ Future<_Controller> _open(
   WidgetTester tester, {
   bool narrow = false,
   _Database? database,
+  _Signals? signals,
   bool reduceMotion = false,
 }) async {
   tester.view.devicePixelRatio = 1;
@@ -80,6 +94,7 @@ Future<_Controller> _open(
   await tester.pumpWidget(
     ProviderScope(
       overrides: [
+        trainingSignalsProvider.overrideWithValue(signals ?? _Signals()),
         appControllerProvider.overrideWith(() => controller),
         databaseProvider.overrideWithValue(database ?? _Database()),
       ],
@@ -270,6 +285,30 @@ void main() {
       contains(hold.id),
     );
     expect(find.text('Wybrane chwyty (1)'), findsOneWidget);
+    final thumb = find.bySemanticsLabel('Lewa ręka, Kciuk');
+    await tester.scrollUntilVisible(
+      thumb.hitTestable(),
+      160,
+      scrollable: find.byType(Scrollable).first,
+    );
+    final hands = find.byType(HandPicker);
+    final left = tester.widget<HandPicker>(hands.first).selected;
+    final right = tester.widget<HandPicker>(hands.last).selected;
+    await tester.tap(thumb);
+    await tester.pumpAndSettle();
+    expect(
+      tester
+          .widget<HandPicker>(hands.first)
+          .selected
+          .contains(ClimbingFinger.thumb),
+      !left.contains(ClimbingFinger.thumb),
+    );
+    expect(tester.widget<HandPicker>(hands.last).selected, right);
+    final rightThumb = find.bySemanticsLabel('Prawa ręka, Kciuk');
+    expect(
+      tester.getCenter(thumb).dx,
+      greaterThan(tester.getCenter(rightThumb).dx),
+    );
     await tester.pump(const Duration(milliseconds: 500));
     await tester.pumpWidget(const SizedBox());
   });
@@ -390,6 +429,104 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     },
   );
+
+  testWidgets('rest controls rotate, pause on exit and resume from home', (
+    tester,
+  ) async {
+    final db = _Database();
+    final signals = _Signals();
+    await _open(tester, database: db, signals: signals);
+    await _tap(tester, 'Zobacz plan');
+    await _tap(tester, 'Przejdź do treningu');
+    expect(signals.awake, isFalse);
+    await _tap(tester, 'Rozpocznij trening');
+    expect(signals.awake, isTrue);
+    await _tap(tester, 'Pomiń etap');
+    expect(find.text('+15 s przerwy'), findsNothing);
+    await _tap(tester, 'Pomiń etap');
+    expect(signals.cues, [TrainingCue.hang, TrainingCue.release]);
+    final end = db.saved!.phaseEndsAt!;
+    tester.view.physicalSize = const Size(740, 330);
+    await tester.pumpAndSettle();
+    await _tap(tester, '+15 s przerwy');
+    expect(db.saved!.phaseEndsAt, end.add(const Duration(seconds: 15)));
+    await _tap(tester, 'Pauza');
+    expect(signals.awake, isFalse);
+    await _tap(tester, 'Wznów');
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(db.saved!.isPaused, isTrue);
+    expect(signals.awake, isFalse);
+    tester.view.physicalSize = const Size(410, 800);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Wróć'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Seria 2'), findsOneWidget);
+    final id = db.saved!.id;
+    await _tap(tester, 'Wznów trening');
+    expect(db.saved!.id, id);
+    expect(db.saved!.isPaused, isFalse);
+    expect(signals.awake, isTrue);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    await tester.pump();
+    expect(db.saved!.isPaused, isTrue);
+    expect(signals.awake, isFalse);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('ending the final hang releases the display and clears resume', (
+    tester,
+  ) async {
+    final plan = initialWorkouts.last;
+    final now = DateTime.utc(2026, 12, 17);
+    final db = _Database()
+      ..saved = WorkoutSession(
+        id: 'last-hang',
+        templateId: plan.id,
+        boardId: plan.boardId,
+        startedAt: now,
+        updatedAt: now,
+        exerciseIndex: plan.exercises.length - 1,
+        setNumber: plan.exercises.last.sets,
+        repNumber: plan.exercises.last.reps,
+        phase: WorkoutPhase.hang,
+        isPaused: true,
+        pausedRemainingSeconds: 7,
+      );
+    final signals = _Signals();
+    await _open(tester, database: db, signals: signals);
+    await _tap(tester, 'Wznów trening');
+    expect(signals.awake, isTrue);
+    await _tap(tester, 'Pomiń etap');
+    expect(signals.cues, [TrainingCue.release]);
+    expect(signals.awake, isFalse);
+    expect(db.saved!.status, 'completed');
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.text('Wznów trening'), findsNothing);
+  });
+
+  testWidgets('muting signals persists without affecting the timer', (
+    tester,
+  ) async {
+    final signals = _Signals();
+    final db = _Database();
+    await _open(tester, database: db, signals: signals);
+    await _tap(tester, 'Zobacz plan');
+    await _tap(tester, 'Przejdź do treningu');
+    await tester.tap(find.byTooltip('Wycisz sygnały'));
+    await tester.pumpAndSettle();
+    await _tap(tester, 'Rozpocznij trening');
+    await _tap(tester, 'Pomiń etap');
+    expect(db.saved!.phase, WorkoutPhase.hang);
+    expect(signals.cues, isEmpty);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await _tap(tester, 'Przejdź do treningu');
+    expect(find.byTooltip('Włącz sygnały'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
 
   testWidgets('main screens fit a small phone with large text', (tester) async {
     await _open(tester, narrow: true);

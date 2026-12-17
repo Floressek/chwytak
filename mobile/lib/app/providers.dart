@@ -21,6 +21,9 @@ import 'app_state.dart';
 final databaseProvider = Provider<AppDatabase>(
   (ref) => throw UnimplementedError('AppDatabase not provided'),
 );
+final lastSessionProvider = FutureProvider.autoDispose<WorkoutSession?>(
+  (ref) => ref.watch(databaseProvider).getLastSession(),
+);
 final initialAppDataProvider = Provider<InitialAppData>(
   (ref) => throw UnimplementedError('InitialAppData not provided'),
 );
