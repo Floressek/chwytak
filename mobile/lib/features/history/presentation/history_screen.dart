@@ -3,8 +3,10 @@ import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../../app/providers.dart';
 import '../../../core/routing/app_routes.dart';
+import '../../workouts/application/workouts_providers.dart';
+import '../../workouts/domain/workout_repository.dart';
+import '../application/history_providers.dart';
 import 'training_week.dart';
 
 class HistoryScreen extends ConsumerWidget {
@@ -12,8 +14,8 @@ class HistoryScreen extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final state = ref.watch(appControllerProvider);
-    final history = state.history;
+    final history = ref.watch(historyProvider).value ?? const [];
+    final plans = ref.watch(workoutsProvider).value ?? const [];
     final theme = Theme.of(context);
     return Scaffold(
       appBar: AppBar(title: const Text('Historia')),
@@ -56,7 +58,7 @@ class HistoryScreen extends ConsumerWidget {
             )
           else
             ...history.map((execution) {
-              final workout = state.workoutById(execution.workoutLocalId);
+              final workout = plans.byId(execution.workoutLocalId);
               final date = DateFormat(
                 'd MMM yyyy · HH:mm',
                 'pl_PL',

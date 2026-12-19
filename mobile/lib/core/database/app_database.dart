@@ -1,19 +1,17 @@
-import 'dart:convert';
-
 import 'package:drift/drift.dart';
 import 'package:drift_flutter/drift_flutter.dart';
 
-import '../../features/boards/domain/board.dart';
-import '../../features/boards/domain/board_catalog.dart';
-import '../../features/history/domain/workout_execution.dart';
-import '../../features/workouts/domain/workout.dart';
-import '../../features/workouts/domain/workout_catalog.dart';
-import '../../features/workouts/domain/workout_session.dart';
-
 part 'app_database.g.dart';
 
-class BoardCacheRows extends Table {
+// Tables hold primitive columns only, so this file never imports a feature.
+// Feature repositories map rows to domain models. Times are microseconds
+// since the epoch in UTC, which keeps sub-second precision.
+
+/// A hangboard's geometry is one JSON document; there are few boards.
+@DataClassName('BoardRow')
+class Boards extends Table {
   TextColumn get id => text()();
+  IntColumn get serverVersion => integer()();
   TextColumn get payload => text()();
   IntColumn get updatedAt => integer()();
 
@@ -21,37 +19,76 @@ class BoardCacheRows extends Table {
   Set<Column> get primaryKey => {id};
 }
 
-class WorkoutTemplateRows extends Table {
+/// A plan's content is a JSON document; the columns are what the app filters,
+/// joins and looks up by.
+@DataClassName('WorkoutPlanRow')
+@TableIndex(name: 'workout_plans_board_id', columns: {#boardId})
+class WorkoutPlans extends Table {
   TextColumn get id => text()();
-  TextColumn get payload => text()();
+  TextColumn get serverId => text().nullable().unique()();
+  TextColumn get boardId => text()();
+
+  /// Shared plans (bundled or downloaded) survive signing out.
   BoolColumn get isSystem => boolean()();
+  TextColumn get ownerId => text().nullable()();
+  TextColumn get name => text()();
+  TextColumn get payload => text()();
   IntColumn get updatedAt => integer()();
 
   @override
   Set<Column> get primaryKey => {id};
 }
 
-class WorkoutSessionRows extends Table {
+@DataClassName('WorkoutSessionRow')
+@TableIndex(name: 'workout_sessions_started_at', columns: {#startedAt})
+class WorkoutSessions extends Table {
   TextColumn get id => text()();
-  TextColumn get payload => text()();
+  TextColumn get planId => text()();
+  TextColumn get boardId => text()();
+  IntColumn get startedAt => integer()();
+  IntColumn get updatedAt => integer()();
+  IntColumn get exerciseIndex => integer()();
+  IntColumn get setNumber => integer()();
+  IntColumn get repNumber => integer()();
+  TextColumn get phase => text()();
+  BoolColumn get isPaused => boolean()();
+  IntColumn get phaseEndsAt => integer().nullable()();
+  IntColumn get pausedRemainingSeconds => integer().nullable()();
+  IntColumn get completedAt => integer().nullable()();
   TextColumn get status => text()();
-  IntColumn get updatedAt => integer()();
 
   @override
   Set<Column> get primaryKey => {id};
+
+  @override
+  List<String> get customConstraints => const [
+    'CHECK (exercise_index >= 0 AND set_number >= 1 AND rep_number >= 1)',
+    "CHECK (phase IN ('warmup', 'hang', 'repRest', 'setRest', "
+        "'exerciseRest', 'completed'))",
+    "CHECK (status IN ('active', 'completed', 'recorded'))",
+  ];
 }
 
-class WorkoutExecutionRows extends Table {
+@DataClassName('WorkoutExecutionRow')
+@TableIndex(name: 'workout_executions_performed_at', columns: {#performedAt})
+@TableIndex(name: 'workout_executions_plan_id', columns: {#planId})
+class WorkoutExecutions extends Table {
   TextColumn get id => text()();
-  TextColumn get payload => text()();
+  TextColumn get planId => text()();
+  IntColumn get workoutVersion => integer()();
   IntColumn get performedAt => integer()();
+  TextColumn get serverExecutionId => text().nullable().unique()();
   BoolColumn get isSynced => boolean().withDefault(const Constant(false))();
 
   @override
   Set<Column> get primaryKey => {id};
+
+  @override
+  List<String> get customConstraints => const ['CHECK (workout_version >= 1)'];
 }
 
-class AppPreferenceRows extends Table {
+@DataClassName('PreferenceRow')
+class Preferences extends Table {
   TextColumn get key => text()();
   TextColumn get value => text()();
 
@@ -59,422 +96,79 @@ class AppPreferenceRows extends Table {
   Set<Column> get primaryKey => {key};
 }
 
-class SyncOperationRows extends Table {
+/// The outbox: each row is one change waiting for the API, written in the
+/// same transaction as the local change it describes.
+@DataClassName('SyncOperationRow')
+@TableIndex(name: 'sync_operations_status', columns: {#status, #createdAt})
+@TableIndex(name: 'sync_operations_entity', columns: {#entityType, #entityId})
+class SyncOperations extends Table {
   TextColumn get id => text()();
   TextColumn get entityType => text()();
-  TextColumn get payload => text()();
+  TextColumn get entityId => text()();
+  TextColumn get operation => text()();
   TextColumn get status => text().withDefault(const Constant('pending'))();
+
+  /// The data sent to the API; the columns above are what the queue filters.
+  TextColumn get payload => text()();
   IntColumn get createdAt => integer()();
   IntColumn get attempts => integer().withDefault(const Constant(0))();
 
+  /// Error type of the last failed attempt, for diagnostics; never a message
+  /// that could contain request data.
+  TextColumn get lastError => text().nullable()();
+
   @override
   Set<Column> get primaryKey => {id};
+
+  @override
+  List<String> get customConstraints => const [
+    "CHECK (operation IN ('upsert', 'delete'))",
+    "CHECK (status IN ('pending', 'conflict', 'failed'))",
+  ];
 }
 
 @DriftDatabase(
   tables: [
-    BoardCacheRows,
-    WorkoutTemplateRows,
-    WorkoutSessionRows,
-    WorkoutExecutionRows,
-    AppPreferenceRows,
-    SyncOperationRows,
+    Boards,
+    WorkoutPlans,
+    WorkoutSessions,
+    WorkoutExecutions,
+    Preferences,
+    SyncOperations,
   ],
 )
 class AppDatabase extends _$AppDatabase {
-  AppDatabase() : super(driftDatabase(name: 'chwytak_local'));
+  /// Opens the on-device database, or [executor] such as an in-memory one.
+  AppDatabase([QueryExecutor? executor])
+    : super(executor ?? driftDatabase(name: 'chwytak_local'));
 
   @override
-  int get schemaVersion => 3;
+  int get schemaVersion => 4;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
     onCreate: (migrator) => migrator.createAll(),
     onUpgrade: (migrator, from, to) async {
-      // Until the first release the local cache is rebuilt, not migrated:
-      // older rows may not decode with the current models.
-      for (final table in allTables) {
-        await migrator.deleteTable(table.actualTableName);
+      // Until the first release the local cache is rebuilt, not migrated.
+      // Tables of earlier schemas have other names, so drop whatever exists.
+      final tables = await customSelect(
+        "SELECT name FROM sqlite_master WHERE type = 'table' "
+        "AND name NOT LIKE 'sqlite_%'",
+      ).get();
+      for (final table in tables) {
+        await migrator.deleteTable(table.read<String>('name'));
       }
       await migrator.createAll();
     },
+    beforeOpen: (details) async {
+      await customStatement('PRAGMA foreign_keys = ON');
+    },
   );
-
-  Future<void> seedAndRefreshBuiltIns() async {
-    // Seed the two local photo/geometry definitions only when absent. A board
-    // fetched from the API may carry a newer published version and admin-approved
-    // hold classifications; never replace that cache with the local draft on an
-    // offline launch. Remove legacy board models outside the current MVP.
-    await transaction(() async {
-      final cachedRows = await select(boardCacheRows).get();
-      final cachedIds = cachedRows.map((row) => row.id).toSet();
-      for (final board in initialBoards) {
-        if (cachedIds.contains(board.id)) continue;
-        await into(boardCacheRows).insert(
-          BoardCacheRowsCompanion.insert(
-            id: board.id,
-            payload: jsonEncode(board.toJson()),
-            updatedAt: DateTime.now().millisecondsSinceEpoch,
-          ),
-          mode: InsertMode.insertOrIgnore,
-        );
-      }
-      final supportedBoardIds = initialBoards.map((board) => board.id).toList();
-      await (delete(
-        boardCacheRows,
-      )..where((row) => row.id.isNotIn(supportedBoardIds))).go();
-    });
-
-    // Refresh bundled templates, while preserving both user plans and shared
-    // plans downloaded from the backend. Only remove obsolete, locally bundled
-    // system templates (those without a server identity).
-    await transaction(() async {
-      for (final workout in initialWorkouts) {
-        await saveWorkout(workout);
-      }
-      final supportedSystemWorkoutIds = initialWorkouts
-          .map((workout) => workout.id)
-          .toSet();
-      final systemRows = await (select(
-        workoutTemplateRows,
-      )..where((row) => row.isSystem.equals(true))).get();
-      for (final row in systemRows) {
-        if (supportedSystemWorkoutIds.contains(row.id)) continue;
-        try {
-          final workout = WorkoutTemplate.fromJson(
-            jsonDecode(row.payload) as Map<String, Object?>,
-          );
-          if (workout.serverId == null) {
-            await (delete(
-              workoutTemplateRows,
-            )..where((item) => item.id.equals(row.id))).go();
-          }
-        } catch (_) {
-          // Preserve malformed rows for diagnostics instead of deleting blindly.
-        }
-      }
-    });
-  }
-
-  Future<void> saveBoard(BoardDefinition board) async {
-    await into(boardCacheRows).insertOnConflictUpdate(
-      BoardCacheRowsCompanion.insert(
-        id: board.id,
-        payload: jsonEncode(board.toJson()),
-        updatedAt: DateTime.now().millisecondsSinceEpoch,
-      ),
-    );
-  }
-
-  Future<List<BoardDefinition>> getBoards() async {
-    final rows = await select(boardCacheRows).get();
-    return rows
-        .map(
-          (row) => BoardDefinition.fromJson(
-            (jsonDecode(row.payload) as Map<String, Object?>),
-          ),
-        )
-        .toList();
-  }
-
-  Future<List<WorkoutTemplate>> getWorkouts() async {
-    final rows = await select(workoutTemplateRows).get();
-    return rows
-        .map(
-          (row) => WorkoutTemplate.fromJson(
-            jsonDecode(row.payload) as Map<String, Object?>,
-          ),
-        )
-        .toList();
-  }
-
-  Future<WorkoutTemplate?> getWorkout(String workoutId) async {
-    final row = await (select(
-      workoutTemplateRows,
-    )..where((item) => item.id.equals(workoutId))).getSingleOrNull();
-    if (row == null) return null;
-    return WorkoutTemplate.fromJson(
-      jsonDecode(row.payload) as Map<String, Object?>,
-    );
-  }
-
-  Future<void> saveWorkout(WorkoutTemplate workout) async {
-    await into(workoutTemplateRows).insertOnConflictUpdate(
-      WorkoutTemplateRowsCompanion.insert(
-        id: workout.id,
-        payload: jsonEncode(workout.toJson()),
-        isSystem: workout.isSystem,
-        updatedAt: DateTime.now().millisecondsSinceEpoch,
-      ),
-    );
-  }
-
-  /// Persists the local plan and its outbox operation atomically. A process
-  /// crash cannot leave a changed plan without a corresponding sync record.
-  Future<void> saveWorkoutAndEnqueueSync({
-    required WorkoutTemplate workout,
-    required String operationId,
-    required Map<String, Object?> payload,
-  }) async {
-    await transaction(() async {
-      await saveWorkout(workout);
-      await _insertSyncOperation(
-        id: operationId,
-        entityType: 'workout_plan',
-        payload: payload,
-      );
-    });
-  }
-
-  Future<void> deleteWorkout(String workoutId) async {
-    await (delete(
-      workoutTemplateRows,
-    )..where((row) => row.id.equals(workoutId))).go();
-  }
-
-  /// Removes the local plan and queues the tombstone in one transaction.
-  Future<void> deleteWorkoutAndEnqueueSync({
-    required String workoutId,
-    required String operationId,
-    required Map<String, Object?> payload,
-  }) async {
-    await transaction(() async {
-      await deleteWorkout(workoutId);
-      await _insertSyncOperation(
-        id: operationId,
-        entityType: 'workout_plan',
-        payload: payload,
-      );
-    });
-  }
-
-  Future<List<WorkoutSession>> getSessions() async {
-    final rows = await select(workoutSessionRows).get();
-    return rows
-        .map(
-          (row) => WorkoutSession.fromJson(
-            jsonDecode(row.payload) as Map<String, Object?>,
-          ),
-        )
-        .toList()
-      ..sort((a, b) => b.startedAt.compareTo(a.startedAt));
-  }
-
-  Future<void> saveSession(WorkoutSession session) async {
-    await into(workoutSessionRows).insertOnConflictUpdate(
-      WorkoutSessionRowsCompanion.insert(
-        id: session.id,
-        payload: jsonEncode(session.toJson()),
-        status: session.status.name,
-        updatedAt: DateTime.now().millisecondsSinceEpoch,
-      ),
-    );
-  }
-
-  Future<List<WorkoutExecution>> getExecutions() async {
-    final rows = await (select(
-      workoutExecutionRows,
-    )..orderBy([(row) => OrderingTerm.desc(row.performedAt)])).get();
-    return rows
-        .map(
-          (row) => WorkoutExecution.fromJson(
-            jsonDecode(row.payload) as Map<String, Object?>,
-          ),
-        )
-        .toList();
-  }
-
-  Future<WorkoutExecution?> getExecution(String executionId) async {
-    final row = await (select(
-      workoutExecutionRows,
-    )..where((item) => item.id.equals(executionId))).getSingleOrNull();
-    if (row == null) return null;
-    return WorkoutExecution.fromJson(
-      jsonDecode(row.payload) as Map<String, Object?>,
-    );
-  }
-
-  Future<void> saveExecution(WorkoutExecution execution) async {
-    await into(workoutExecutionRows).insertOnConflictUpdate(
-      WorkoutExecutionRowsCompanion.insert(
-        id: execution.id,
-        payload: jsonEncode(execution.toJson()),
-        performedAt: execution.performedAt.millisecondsSinceEpoch,
-        isSynced: Value(execution.isSynced),
-      ),
-    );
-  }
-
-  /// A completed workout and its upload request are committed atomically.
-  Future<void> saveExecutionAndEnqueueSync({
-    required WorkoutExecution execution,
-    required String operationId,
-    required Map<String, Object?> payload,
-  }) async {
-    await transaction(() async {
-      await saveExecution(execution);
-      await _insertSyncOperation(
-        id: operationId,
-        entityType: 'workout_execution',
-        payload: payload,
-      );
-    });
-  }
-
-  Future<void> markExecutionSynced(
-    String localId, {
-    required String serverExecutionId,
-    required int workoutVersion,
-  }) async {
-    final rows = await (select(
-      workoutExecutionRows,
-    )..where((row) => row.id.equals(localId))).getSingleOrNull();
-    if (rows == null) return;
-    final execution =
-        WorkoutExecution.fromJson(
-          jsonDecode(rows.payload) as Map<String, Object?>,
-        ).copyWith(
-          serverExecutionId: serverExecutionId,
-          workoutVersion: workoutVersion,
-          isSynced: true,
-        );
-    await saveExecution(execution);
-  }
-
-  Future<String?> getPreference(String preferenceKey) async {
-    final row =
-        await (select(appPreferenceRows)
-              ..where((preference) => preference.key.equals(preferenceKey)))
-            .getSingleOrNull();
-    return row?.value;
-  }
-
-  Future<void> setPreference(String preferenceKey, String value) async {
-    await into(appPreferenceRows).insertOnConflictUpdate(
-      AppPreferenceRowsCompanion.insert(key: preferenceKey, value: value),
-    );
-  }
-
-  Future<void> deletePreference(String preferenceKey) async {
-    await (delete(
-      appPreferenceRows,
-    )..where((preference) => preference.key.equals(preferenceKey))).go();
-  }
-
-  Future<WorkoutSession?> getLastSession() async {
-    final sessions = await getSessions();
-    return sessions.isEmpty ? null : sessions.first;
-  }
-
-  Future<void> _insertSyncOperation({
-    required String id,
-    required String entityType,
-    required Map<String, Object?> payload,
-  }) async {
-    await into(syncOperationRows).insertOnConflictUpdate(
-      SyncOperationRowsCompanion.insert(
-        id: id,
-        entityType: entityType,
-        payload: jsonEncode(payload),
-        createdAt: DateTime.now().microsecondsSinceEpoch,
-      ),
-    );
-  }
-
-  Future<List<SyncOperationRow>> getPendingSyncOperations({int limit = 50}) {
-    return (select(syncOperationRows)
-          ..where((row) => row.status.equals('pending'))
-          ..orderBy([(row) => OrderingTerm.asc(row.createdAt)])
-          ..limit(limit.clamp(1, 500).toInt()))
-        .get();
-  }
-
-  Future<void> acknowledgeSyncOperation(String operationId) {
-    return (delete(
-      syncOperationRows,
-    )..where((row) => row.id.equals(operationId))).go();
-  }
-
-  Future<bool> hasPendingSyncForWorkout(String workoutId) async {
-    final rows =
-        await (select(syncOperationRows)..where(
-              (row) =>
-                  row.status.equals('pending') | row.status.equals('conflict'),
-            ))
-            .get();
-    for (final row in rows) {
-      try {
-        final payload = jsonDecode(row.payload) as Map<String, dynamic>;
-        if (payload['entity_type'] == 'workout_plan' &&
-            payload['entity_id'] == workoutId) {
-          return true;
-        }
-      } catch (_) {
-        // Ignore invalid payloads when checking another entity's pending state.
-      }
-    }
-    return false;
-  }
-
-  Future<void> registerSyncAttempt(String operationId) async {
-    final operation = await (select(
-      syncOperationRows,
-    )..where((row) => row.id.equals(operationId))).getSingleOrNull();
-    if (operation == null) return;
-    await (update(
-      syncOperationRows,
-    )..where((row) => row.id.equals(operationId))).write(
-      SyncOperationRowsCompanion(
-        status: const Value('pending'),
-        attempts: Value(operation.attempts + 1),
-      ),
-    );
-  }
-
-  Future<void> markSyncConflict(String operationId) async {
-    await (update(syncOperationRows)
-          ..where((row) => row.id.equals(operationId)))
-        .write(const SyncOperationRowsCompanion(status: Value('conflict')));
-  }
-
-  Future<void> requeueSyncOperation(String operationId) async {
-    await (update(syncOperationRows)
-          ..where((row) => row.id.equals(operationId)))
-        .write(const SyncOperationRowsCompanion(status: Value('pending')));
-  }
-
-  Future<List<SyncOperationRow>> getConflictSyncOperations() {
-    return (select(syncOperationRows)
-          ..where((row) => row.status.equals('conflict'))
-          ..orderBy([(row) => OrderingTerm.asc(row.createdAt)]))
-        .get();
-  }
-
-  Future<void> removeSyncOperationsForWorkout(String workoutId) async {
-    final rows = await select(syncOperationRows).get();
-    for (final row in rows) {
-      try {
-        final payload = jsonDecode(row.payload) as Map<String, dynamic>;
-        if (payload['entity_id'] == workoutId) {
-          await acknowledgeSyncOperation(row.id);
-        }
-      } catch (_) {
-        // Leave malformed entries for diagnostics; never remove an unknown payload.
-      }
-    }
-  }
-
-  Future<int> conflictSyncCount() async {
-    final rows = await (select(
-      syncOperationRows,
-    )..where((row) => row.status.equals('conflict'))).get();
-    return rows.length;
-  }
-
-  Future<int> pendingSyncCount() async {
-    final rows = await (select(
-      syncOperationRows,
-    )..where((row) => row.status.equals('pending'))).get();
-    return rows.length;
-  }
 }
+
+/// Current time in the unit the tables store.
+int nowMicros() => DateTime.now().toUtc().microsecondsSinceEpoch;
+
+/// Converts a stored time back to a UTC [DateTime].
+DateTime fromMicros(int value) =>
+    DateTime.fromMicrosecondsSinceEpoch(value, isUtc: true);

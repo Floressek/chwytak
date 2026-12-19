@@ -1,12 +1,7 @@
 import 'package:flutter/foundation.dart';
 
-import '../../core/network/mobile_api_client.dart';
-
-/// Fetches a short-lived URL for an instructional MP4 stored in private R2.
-/// The application never stores the signed URL or the video bytes persistently.
-abstract interface class VideoGateway {
-  Future<Uri> getPlaybackUri(String workoutId, int version);
-}
+import '../../../core/network/mobile_api_client.dart';
+import '../domain/video_gateway.dart';
 
 class R2VideoGateway implements VideoGateway {
   const R2VideoGateway(this._api);

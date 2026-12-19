@@ -3,7 +3,8 @@ import '../domain/workout.dart';
 import '../domain/workout_session.dart';
 
 /// Polish display names for workout values, shared by every workout screen.
-String levelLabel(WorkoutLevel level) => switch (level) {
+String levelLabel(WorkoutLevel? level) => switch (level) {
+  null => 'Nie określono',
   WorkoutLevel.beginner => 'Podstawowy',
   WorkoutLevel.intermediate => 'Średniozaawansowany',
   WorkoutLevel.advanced => 'Zaawansowany',

@@ -31,11 +31,15 @@ LoadInput parseLoadKg(String text) {
   return (isValid: true, kg: value);
 }
 
-/// True when the plan name fits the server limit after trimming.
-bool isValidPlanName(String name) {
+/// True when a plan or exercise name fits the server limit after trimming.
+bool isValidName(String name) {
   final trimmed = name.trim();
   return trimmed.isNotEmpty && trimmed.length <= WorkoutLimits.maxNameLength;
 }
+
+/// True when a plan or exercise description fits the server limit.
+bool isValidDescription(String description) =>
+    description.trim().length <= WorkoutLimits.maxDescriptionLength;
 
 /// True when [session] belongs to [plan] and points at one of its exercises.
 bool sessionFitsPlan(WorkoutSession session, WorkoutTemplate plan) =>

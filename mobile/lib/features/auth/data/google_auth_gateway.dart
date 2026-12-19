@@ -1,15 +1,8 @@
 import 'package:google_sign_in/google_sign_in.dart';
 
-import '../../core/config/app_config.dart';
-import '../../core/network/mobile_api_client.dart';
-
-abstract interface class AuthGateway {
-  bool get isSignedIn;
-  Future<void> initialize();
-  Future<bool> restoreSession();
-  Future<void> signInWithGoogle();
-  Future<void> signOut();
-}
+import '../../../core/config/app_config.dart';
+import '../../../core/network/mobile_api_client.dart';
+import '../domain/auth_gateway.dart';
 
 class GoogleAuthGateway implements AuthGateway {
   GoogleAuthGateway(this._api, {GoogleSignIn? googleSignIn})
@@ -23,6 +16,8 @@ class GoogleAuthGateway implements AuthGateway {
   bool get isSignedIn => _api.isAuthenticated;
 
   @override
+  Stream<bool> get sessionChanges => _api.sessionChanges;
+
   Future<void> initialize() async {
     if (_initialized) return;
     await _googleSignIn.initialize(
@@ -101,12 +96,15 @@ class GoogleAuthGateway implements AuthGateway {
   }
 
   @override
-  Future<void> signOut() async {
-    await initialize();
+  Future<bool> signOut() async {
+    final revoked = await _api.signOut();
     try {
-      await _api.signOut();
-    } finally {
+      await initialize();
       await _googleSignIn.signOut();
+    } catch (_) {
+      // The API session is already gone; the Google account picker state
+      // only affects which account is suggested next time.
     }
+    return revoked;
   }
 }

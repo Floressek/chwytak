@@ -1,9 +1,17 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../../app/providers.dart';
 import '../../../core/config/app_config.dart';
-import '../../../core/network/backend_health_service.dart';
+import '../../../core/sync/sync_operation.dart';
+import '../../../core/sync/sync_providers.dart';
+import '../../auth/application/auth_controller.dart';
+import '../../history/application/history_providers.dart';
+import '../../sync/application/sync_controller.dart';
+import '../../workouts/application/workouts_providers.dart';
+import '../application/backend_health.dart';
+import '../application/theme_controller.dart';
+
+enum _SignOutChoice { syncFirst, discard }
 
 class ProfileScreen extends ConsumerStatefulWidget {
   const ProfileScreen({super.key});
@@ -19,7 +27,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
 
   Future<void> _checkBackend() async {
     setState(() => _checkingBackend = true);
-    final result = await BackendHealthService().check();
+    final result = await ref.read(backendHealthServiceProvider).check();
     if (!mounted) return;
     setState(() {
       _checkingBackend = false;
@@ -29,7 +37,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
 
   Future<void> _startGoogleLogin() async {
     try {
-      await ref.read(appControllerProvider.notifier).signInWithGoogle();
+      await ref.read(authControllerProvider.notifier).signIn();
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
@@ -39,7 +47,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
       }
     } catch (error) {
       if (mounted) {
-        final signedIn = ref.read(appControllerProvider).isAuthenticated;
+        final signedIn = ref.read(authControllerProvider);
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
@@ -53,16 +61,74 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     }
   }
 
+  void _showMessage(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  /// Signing out removes this account's data from the device, so unsent
+  /// changes are offered for upload first.
   Future<void> _signOut() async {
-    try {
-      await ref.read(appControllerProvider.notifier).signOut();
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Wylogowano. Lokalne plany pozostają na urządzeniu.'),
+    final auth = ref.read(authControllerProvider.notifier);
+    final unsynced = await auth.unsyncedChanges();
+    if (!mounted) return;
+    if (unsynced > 0) {
+      final choice = await showDialog<_SignOutChoice>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('Niewysłane zmiany'),
+          content: Text(
+            'Na tym urządzeniu są zmiany, które nie dotarły na serwer '
+            '($unsynced). Wylogowanie usuwa dane konta z urządzenia, więc '
+            'te zmiany przepadną.',
           ),
-        );
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('Anuluj'),
+            ),
+            TextButton(
+              onPressed: () =>
+                  Navigator.pop(dialogContext, _SignOutChoice.discard),
+              child: const Text('Wyloguj mimo to'),
+            ),
+            FilledButton(
+              onPressed: () =>
+                  Navigator.pop(dialogContext, _SignOutChoice.syncFirst),
+              child: const Text('Synchronizuj i wyloguj'),
+            ),
+          ],
+        ),
+      );
+      if (choice == null) return;
+      if (choice == _SignOutChoice.syncFirst) {
+        setState(() => _syncing = true);
+        try {
+          await ref.read(syncControllerProvider.notifier).synchronize();
+        } catch (_) {
+          // What is still unsent is checked below.
+        } finally {
+          if (mounted) setState(() => _syncing = false);
+        }
+        final left = await auth.unsyncedChanges();
+        if (left > 0) {
+          _showMessage(
+            'Nie udało się wysłać wszystkich zmian ($left). '
+            'Wylogowanie zostało przerwane.',
+          );
+          return;
+        }
       }
+    }
+    try {
+      final revoked = await auth.signOut();
+      _showMessage(
+        revoked
+            ? 'Wylogowano. Dane konta usunięto z tego urządzenia.'
+            : 'Wylogowano bez połączenia z serwerem. Dane konta usunięto '
+                  'z tego urządzenia.',
+      );
     } catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -75,8 +141,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   Future<void> _synchronize() async {
     setState(() => _syncing = true);
     try {
-      await ref.read(appControllerProvider.notifier).refreshFromApi();
-      await ref.read(syncCoordinatorProvider).synchronizePendingChanges();
+      await ref.read(syncControllerProvider.notifier).synchronize();
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('Synchronizacja zakończona.')),
@@ -96,8 +161,8 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   Future<void> _resolveConflicts() async {
     setState(() => _resolvingConflicts = true);
     try {
-      final controller = ref.read(appControllerProvider.notifier);
-      final conflicts = await controller.getWorkoutConflicts();
+      final controller = ref.read(workoutsControllerProvider);
+      final conflicts = await controller.conflicts();
       if (!mounted) return;
       if (conflicts.isEmpty) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -118,7 +183,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
           builder: (dialogContext) => AlertDialog(
             title: const Text('Konflikt wersji treningu'),
             content: Text(
-              'Plan „${conflict.workoutName}” został zmieniony również na serwerze.\n\n'
+              'Plan „${conflict.planName}” został zmieniony również na serwerze.\n\n'
               'Zachowaj lokalną wersję jako kolejną wersję planu albo zastąp lokalne dane aktualną wersją z serwera.',
             ),
             actions: [
@@ -138,7 +203,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
           ),
         );
         if (keepLocal == null) break;
-        await controller.resolveWorkoutConflict(
+        await controller.resolveConflict(
           conflict.operationId,
           keepLocal: keepLocal,
         );
@@ -154,10 +219,50 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     }
   }
 
+  Future<void> _handleFailedOperations() async {
+    final retry = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Zmiany odrzucone przez serwer'),
+        content: const Text(
+          'Serwer odrzucił te zmiany. Możesz spróbować wysłać je ponownie '
+          'albo zachować je tylko na tym urządzeniu.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('Później'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Zachowaj lokalnie'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Wyślij ponownie'),
+          ),
+        ],
+      ),
+    );
+    if (retry == null) return;
+    final sync = ref.read(syncControllerProvider.notifier);
+    try {
+      await (retry ? sync.retryFailed() : sync.discardFailed());
+    } catch (error) {
+      _showMessage('Nie udało się wysłać zmian: $error');
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
-    final state = ref.watch(appControllerProvider);
-    final controller = ref.read(appControllerProvider.notifier);
+    final signedIn = ref.watch(authControllerProvider);
+    final refreshing = ref.watch(syncControllerProvider);
+    final themeMode = ref.watch(themeModeProvider);
+    final status = ref.watch(syncStatusProvider).value ?? const SyncStatus();
+    final privatePlans = (ref.watch(workoutsProvider).value ?? const [])
+        .where((workout) => !workout.isSystem)
+        .length;
+    final historyCount = (ref.watch(historyProvider).value ?? const []).length;
     return Scaffold(
       appBar: AppBar(title: const Text('Profil i ustawienia')),
       body: ListView(
@@ -185,20 +290,18 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          state.isAuthenticated
-                              ? 'Konto Google'
-                              : 'Tryb lokalny',
+                          signedIn ? 'Konto Google' : 'Tryb lokalny',
                           style: Theme.of(context).textTheme.titleMedium,
                         ),
                         Text(
-                          state.isAuthenticated ? 'Zalogowano do Chwytaka' : 'Plany i historia są na tym urządzeniu. Zaloguj się, by je synchronizować.',
+                          signedIn ? 'Zalogowano do Chwytaka' : 'Plany i historia są na tym urządzeniu. Zaloguj się, by je synchronizować.',
                           style: Theme.of(context).textTheme.bodySmall,
                         ),
                       ],
                     ),
                   ),
                   Icon(
-                    state.isAuthenticated
+                    signedIn
                         ? Icons.cloud_done_rounded
                         : Icons.offline_bolt_rounded,
                   ),
@@ -207,7 +310,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
             ),
           ),
           const SizedBox(height: 12),
-          if (!state.isAuthenticated)
+          if (!signedIn)
             FilledButton.icon(
               onPressed: _startGoogleLogin,
               icon: const Icon(Icons.login_rounded),
@@ -215,10 +318,10 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
             )
           else ...[
             FilledButton.icon(
-              onPressed: _syncing || state.isRefreshing ? null : _synchronize,
+              onPressed: _syncing || refreshing ? null : _synchronize,
               icon: const Icon(Icons.sync_rounded),
               label: Text(
-                _syncing || state.isRefreshing
+                _syncing || refreshing
                     ? 'Synchronizowanie…'
                     : 'Synchronizuj teraz',
               ),
@@ -238,9 +341,10 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                     ThemeMode.light => 'Jasny',
                     ThemeMode.dark => 'Ciemny',
                   }),
-                  selected: state.themeMode == mode,
+                  selected: themeMode == mode,
                   showCheckmark: false,
-                  onSelected: (_) => controller.setThemeMode(mode),
+                  onSelected: (_) =>
+                      ref.read(themeControllerProvider).select(mode),
                 ),
             ],
           ),
@@ -314,35 +418,40 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                 ListTile(
                   leading: const Icon(Icons.fitness_center_rounded),
                   title: const Text('Moje plany'),
-                  trailing: Text(
-                    '${state.workouts.where((workout) => !workout.isSystem).length}',
-                  ),
+                  trailing: Text('$privatePlans'),
                 ),
                 const Divider(height: 1),
                 ListTile(
                   leading: const Icon(Icons.history_rounded),
                   title: const Text('Historia wykonań'),
-                  trailing: Text('${state.history.length}'),
+                  trailing: Text('$historyCount'),
                 ),
                 const Divider(height: 1),
                 ListTile(
                   leading: const Icon(Icons.sync_rounded),
                   title: const Text('Oczekujące operacje'),
-                  trailing: Text('${state.pendingSyncCount}'),
+                  trailing: Text('${status.pending}'),
                 ),
                 const Divider(height: 1),
                 ListTile(
                   leading: const Icon(Icons.warning_amber_rounded),
                   title: const Text('Konflikty synchronizacji'),
-                  trailing: Text('${state.conflictSyncCount}'),
-                  onTap: state.conflictSyncCount == 0 || _resolvingConflicts
+                  trailing: Text('${status.conflicts}'),
+                  onTap: status.conflicts == 0 || _resolvingConflicts
                       ? null
                       : _resolveConflicts,
+                ),
+                const Divider(height: 1),
+                ListTile(
+                  leading: const Icon(Icons.block_rounded),
+                  title: const Text('Odrzucone przez serwer'),
+                  trailing: Text('${status.failed}'),
+                  onTap: status.failed == 0 ? null : _handleFailedOperations,
                 ),
               ],
             ),
           ),
-          if (state.conflictSyncCount > 0) ...[
+          if (status.conflicts > 0) ...[
             const SizedBox(height: 8),
             OutlinedButton.icon(
               onPressed: _resolvingConflicts ? null : _resolveConflicts,

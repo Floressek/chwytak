@@ -81,7 +81,7 @@ class R2Store:
                 ContentLength=asset.size_bytes,
                 ContentType=asset.content_type,
             )
-        except (BotoCoreError, ClientError):
+        except BotoCoreError, ClientError:
             raise StorageUnavailable from None
 
     async def delete(self, key: str) -> None:
@@ -92,7 +92,7 @@ class R2Store:
         try:
             bucket = self._bucket()
             self._client.delete_object(Bucket=bucket, Key=key)
-        except (BotoCoreError, ClientError):
+        except BotoCoreError, ClientError:
             raise StorageUnavailable from None
 
     async def sign(self, key: str, ttl: int) -> str:
@@ -105,5 +105,5 @@ class R2Store:
             return self._client.generate_presigned_url(
                 "get_object", Params={"Bucket": bucket, "Key": key}, ExpiresIn=ttl
             )
-        except (BotoCoreError, ClientError):
+        except BotoCoreError, ClientError:
             raise StorageUnavailable from None

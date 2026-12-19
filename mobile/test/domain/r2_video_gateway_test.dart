@@ -1,4 +1,4 @@
-import 'package:chwytak/features/media/video_gateway.dart';
+import 'package:chwytak/features/media/data/r2_video_gateway.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {

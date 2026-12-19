@@ -7,16 +7,22 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:uuid/uuid.dart';
 
-import '../../../app/providers.dart';
-import '../../../core/database/app_database.dart';
 import '../../../core/routing/app_routes.dart';
 import '../../../core/storage/preference_keys.dart';
+import '../../../core/storage/preferences_store.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../core/widgets/training_ui.dart';
+import '../../boards/application/boards_providers.dart';
+import '../../boards/domain/board_repository.dart';
 import '../../boards/widgets/board_map.dart';
-import '../../media/workout_video_player.dart';
+import '../../history/application/history_providers.dart';
+import '../../media/presentation/workout_video_player.dart';
+import '../application/workouts_providers.dart';
+import '../domain/session_repository.dart';
+import '../domain/workout.dart';
 import '../domain/workout_engine.dart';
+import '../domain/workout_repository.dart';
 import '../domain/workout_rules.dart';
 import '../domain/workout_session.dart';
 import 'training_signals.dart';
@@ -40,7 +46,8 @@ class WorkoutRunnerScreen extends ConsumerStatefulWidget {
 
 class _WorkoutRunnerScreenState extends ConsumerState<WorkoutRunnerScreen>
     with WidgetsBindingObserver {
-  late final AppDatabase _database;
+  late final SessionRepository _sessions;
+  late final PreferencesStore _preferences;
   late final TrainingSignals _signals;
   bool _sound = true;
   bool _backgrounded = false;
@@ -55,7 +62,8 @@ class _WorkoutRunnerScreenState extends ConsumerState<WorkoutRunnerScreen>
   @override
   void initState() {
     super.initState();
-    _database = ref.read(databaseProvider);
+    _sessions = ref.read(sessionRepositoryProvider);
+    _preferences = ref.read(preferencesStoreProvider);
     _signals = ref.read(trainingSignalsProvider)..prepare();
     WidgetsBinding.instance.addObserver(this);
     _ticker = Timer.periodic(
@@ -77,17 +85,14 @@ class _WorkoutRunnerScreenState extends ConsumerState<WorkoutRunnerScreen>
   }
 
   Future<void> _loadOrStartSession() async {
-    final workout = ref
-        .read(appControllerProvider)
-        .workoutById(widget.workoutId);
+    final workout = _plan();
     if (workout == null || workout.exercises.isEmpty) {
       if (mounted) setState(() => _loading = false);
       return;
     }
 
-    _sound =
-        await _database.getPreference(PreferenceKeys.trainingSound) != 'off';
-    final last = await _database.getLastSession();
+    _sound = await _preferences.get(PreferenceKeys.trainingSound) != 'off';
+    final last = await _sessions.getLast();
     if (!mounted) return;
     if (last == null ||
         last.status == SessionStatus.recorded ||
@@ -147,7 +152,7 @@ class _WorkoutRunnerScreenState extends ConsumerState<WorkoutRunnerScreen>
     onPressed: () async {
       setState(() => _sound = !_sound);
       try {
-        await _database.setPreference(
+        await _preferences.set(
           PreferenceKeys.trainingSound,
           _sound ? 'on' : 'off',
         );
@@ -164,9 +169,7 @@ class _WorkoutRunnerScreenState extends ConsumerState<WorkoutRunnerScreen>
   );
 
   Future<void> _startWorkout() async {
-    final workout = ref
-        .read(appControllerProvider)
-        .workoutById(widget.workoutId);
+    final workout = _plan();
     if (workout == null || workout.exercises.isEmpty || _session != null) {
       return;
     }
@@ -192,9 +195,7 @@ class _WorkoutRunnerScreenState extends ConsumerState<WorkoutRunnerScreen>
   }
 
   void _onTick() {
-    final workout = ref
-        .read(appControllerProvider)
-        .workoutById(widget.workoutId);
+    final workout = _plan();
     final current = _session;
     if (workout == null ||
         current == null ||
@@ -241,8 +242,7 @@ class _WorkoutRunnerScreenState extends ConsumerState<WorkoutRunnerScreen>
       while (_pendingSessionSave != null) {
         final snapshot = _pendingSessionSave!;
         _pendingSessionSave = null;
-        await _database.saveSession(snapshot);
-        if (mounted) ref.invalidate(lastSessionProvider);
+        await _sessions.save(snapshot);
       }
     } catch (error) {
       if (mounted) {
@@ -275,9 +275,7 @@ class _WorkoutRunnerScreenState extends ConsumerState<WorkoutRunnerScreen>
 
   Future<void> _togglePause() async {
     final current = _session;
-    final workout = ref
-        .read(appControllerProvider)
-        .workoutById(widget.workoutId);
+    final workout = _plan();
     if (current == null ||
         workout == null ||
         current.phase == WorkoutPhase.completed) {
@@ -293,9 +291,7 @@ class _WorkoutRunnerScreenState extends ConsumerState<WorkoutRunnerScreen>
 
   Future<void> _skipPhase() async {
     final current = _session;
-    final workout = ref
-        .read(appControllerProvider)
-        .workoutById(widget.workoutId);
+    final workout = _plan();
     if (current == null ||
         workout == null ||
         current.phase == WorkoutPhase.completed) {
@@ -349,14 +345,13 @@ class _WorkoutRunnerScreenState extends ConsumerState<WorkoutRunnerScreen>
     setState(() => _savingCompletion = true);
     try {
       await ref
-          .read(appControllerProvider.notifier)
-          .completeWorkout(widget.workoutId, executionId: current.id);
+          .read(historyControllerProvider)
+          .recordWorkout(widget.workoutId, executionId: current.id);
       final recorded = current.copyWith(
         updatedAt: DateTime.now().toUtc(),
         status: SessionStatus.recorded,
       );
-      await _database.saveSession(recorded);
-      if (mounted) ref.invalidate(lastSessionProvider);
+      await _sessions.save(recorded);
       if (mounted) context.go(AppRoutes.progress);
     } catch (error) {
       if (mounted) {
@@ -368,6 +363,9 @@ class _WorkoutRunnerScreenState extends ConsumerState<WorkoutRunnerScreen>
       if (mounted) setState(() => _savingCompletion = false);
     }
   }
+
+  WorkoutTemplate? _plan() =>
+      (ref.read(workoutsProvider).value ?? const []).byId(widget.workoutId);
 
   @override
   void dispose() {
@@ -386,8 +384,9 @@ class _WorkoutRunnerScreenState extends ConsumerState<WorkoutRunnerScreen>
   @override
   Widget build(BuildContext context) {
     ref.watch(trainingSignalsProvider);
-    final state = ref.watch(appControllerProvider);
-    final workout = state.workoutById(widget.workoutId);
+    final workout = (ref.watch(workoutsProvider).value ?? const []).byId(
+      widget.workoutId,
+    );
     if (_loading) {
       return const Scaffold(body: Center(child: CircularProgressIndicator()));
     }
@@ -406,7 +405,9 @@ class _WorkoutRunnerScreenState extends ConsumerState<WorkoutRunnerScreen>
       );
     }
     final session = _session;
-    final board = state.boardById(workout.boardId);
+    final board = (ref.watch(boardsProvider).value ?? const []).byId(
+      workout.boardId,
+    );
     if (session == null) {
       final firstExercise = workout.exercises.first;
       return Scaffold(

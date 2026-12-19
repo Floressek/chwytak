@@ -1,8 +1,8 @@
 """Separate mobile and admin authorization over the same workout operations."""
 
-from collections.abc import Callable
 import hashlib
 import json
+from collections.abc import Callable
 from datetime import datetime
 from typing import Annotated
 from uuid import UUID
@@ -152,7 +152,9 @@ async def create(
     """Create version 1; retries with the same key and payload return the original result."""
     return _response(
         await service.create(
-            definition, caller, idempotency_key=idempotency_key,
+            definition,
+            caller,
+            idempotency_key=idempotency_key,
             payload_hash=_payload_hash(definition) if idempotency_key is not None else None,
         )
     )
@@ -176,7 +178,10 @@ async def edit(
     """Append a version only when the client's base version is still active."""
     return _response(
         await service.edit(
-            workout_id, definition, caller, expected_version=expected_version,
+            workout_id,
+            definition,
+            caller,
+            expected_version=expected_version,
             idempotency_key=idempotency_key,
             payload_hash=_payload_hash(definition) if idempotency_key is not None else None,
         )
@@ -261,7 +266,10 @@ async def record(
 ) -> Execution:
     """Add a history entry; repeat submissions with the same key do not duplicate it."""
     return await service.record(
-        body.workout_id, body.workout_version, body.performed_at, owner,
+        body.workout_id,
+        body.workout_version,
+        body.performed_at,
+        owner,
         idempotency_key=idempotency_key,
         payload_hash=_payload_hash(body) if idempotency_key is not None else None,
     )

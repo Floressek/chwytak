@@ -1,5 +1,7 @@
 import 'package:chwytak/features/workouts/data/workout_api_mapper.dart';
 import 'package:chwytak/features/workouts/domain/hold_assignment.dart';
+import 'package:chwytak/features/workouts/domain/workout.dart';
+import 'package:chwytak/features/workouts/presentation/workout_labels.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 Map<String, dynamic> _set({
@@ -81,5 +83,148 @@ void main() {
     ]);
     expect(firstGrips.first['fingers'], ['MIDDLE', 'RING']);
     expect(secondGrips.first['fingers'], ['INDEX', 'MIDDLE']);
+  });
+
+  group('plan details and set extras', () {
+    const assignment = HoldAssignment(
+      holdId: 'bm2000_upper_left',
+      leftHand: HandGripConfiguration(
+        fingers: [ClimbingFinger.middle, ClimbingFinger.ring],
+      ),
+      rightHand: HandGripConfiguration(enabled: false),
+    );
+    final edited = WorkoutTemplate(
+      id: 'local',
+      name: 'Pockets',
+      subtitle: '',
+      description: 'Blok siłowy',
+      level: WorkoutLevel.advanced,
+      goal: '',
+      boardId: 'beastmaker-2000',
+      warmupSeconds: 240,
+      isSystem: false,
+      createdAt: DateTime.utc(2026, 12, 1),
+      exercises: const [
+        WorkoutExercise(
+          id: 'e1',
+          name: 'Kieszonki',
+          description: 'Aktywne barki',
+          holdIds: ['bm2000_upper_left'],
+          holdAssignments: [assignment],
+          sets: 3,
+          reps: 5,
+          hangSeconds: 7,
+          restSeconds: 3,
+          setRestSeconds: 120,
+          gripTypeBySet: ['half_crimp', null, 'open_hand'],
+          loadKgBySet: [0, 2.5, null],
+        ),
+        WorkoutExercise(
+          id: 'e2',
+          name: 'Kieszonki',
+          description: 'Aktywne barki',
+          holdIds: ['bm2000_upper_left'],
+          holdAssignments: [assignment],
+          sets: 1,
+          reps: 3,
+          hangSeconds: 10,
+          restSeconds: 3,
+          setRestSeconds: 120,
+        ),
+      ],
+    );
+
+    test('are sent in API form, with no added load as an absent key', () {
+      final definition = WorkoutApiMapper.toDefinition(edited);
+      expect(
+        (
+          definition['description'],
+          definition['level'],
+          definition['warmup_seconds'],
+        ),
+        ('Blok siłowy', 'ADVANCED', 240),
+      );
+      final sets = definition['sets']! as List<Map<String, Object?>>;
+      expect(sets, hasLength(4));
+      expect(sets.first['exercise'], {
+        'name': 'Kieszonki',
+        'description': 'Aktywne barki',
+      });
+      expect(sets.map((set) => set['technique']), [
+        'HALF_CRIMP',
+        null,
+        'OPEN_HAND',
+        null,
+      ]);
+      expect(sets.map((set) => set['added_load_kg']), [null, 2.5, null, null]);
+      expect(sets.first.containsKey('added_load_kg'), isFalse);
+    });
+
+    test('come back as the same exercises, split where sets differ', () {
+      final definition = WorkoutApiMapper.toDefinition(edited);
+      final restored = WorkoutApiMapper.fromApi(
+        _workout([])..addAll(definition),
+      );
+
+      expect(restored.description, 'Blok siłowy');
+      expect(restored.level, WorkoutLevel.advanced);
+      expect(restored.warmupSeconds, 240);
+      // Same label, different repetitions: two exercises with one name.
+      expect(
+        restored.exercises.map((exercise) => (exercise.name, exercise.sets)),
+        [('Kieszonki', 3), ('Kieszonki', 1)],
+      );
+      final first = restored.exercises.first;
+      expect(
+        [for (var set = 1; set <= 3; set++) first.gripTypeForSet(set)],
+        ['half_crimp', null, 'open_hand'],
+      );
+      expect(
+        [for (var set = 1; set <= 3; set++) first.loadForSet(set)],
+        [null, 2.5, null],
+      );
+      expect(first.assignmentForHold('bm2000_upper_left'), assignment);
+      // Sending it again produces the same request.
+      expect(
+        WorkoutApiMapper.toDefinition(restored.copyWith(serverSets: null)),
+        definition,
+      );
+    });
+
+    test('sets of one label stay apart when a hold changes its fingers', () {
+      Map<String, dynamic> labelled(List<String> fingers) =>
+          _set(leftHold: 'a', rightHold: 'b', leftFingers: fingers)
+            ..['exercise'] = {'name': 'Same', 'description': ''};
+      final plan = WorkoutApiMapper.fromApi(
+        _workout([
+          labelled(['MIDDLE', 'RING']),
+          labelled(['MIDDLE', 'RING']),
+          labelled(['INDEX', 'MIDDLE']),
+        ]),
+      );
+
+      expect(plan.exercises.map((exercise) => exercise.sets), [2, 1]);
+    });
+
+    test('an unedited plan from the panel is sent back unchanged', () {
+      final sets = [
+        _set(leftHold: 'a', rightHold: 'b'),
+        _set(leftHold: 'c', rightHold: 'd'),
+      ];
+      final plan = WorkoutApiMapper.fromApi(_workout(sets));
+
+      final definition = WorkoutApiMapper.toDefinition(plan);
+
+      expect(definition['sets'], sets);
+      expect(definition['level'], isNull);
+      expect(plan.exercises.map((exercise) => exercise.name), [
+        'Seria 1',
+        'Seria 2',
+      ]);
+    });
+
+    test('the techniques offered match the stored keys', () {
+      expect(gripTechniqueLabels.keys, gripTechniqueKeys);
+    });
   });
 }

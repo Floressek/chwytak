@@ -18,7 +18,21 @@ abstract class SetGrip with _$SetGrip {
       _$SetGripFromJson(json);
 }
 
+/// Names the exercise a server set belongs to; consecutive sets with an equal
+/// label form one exercise.
+@freezed
+abstract class SetExercise with _$SetExercise {
+  const factory SetExercise({
+    required String name,
+    @Default('') String description,
+  }) = _SetExercise;
+
+  factory SetExercise.fromJson(Map<String, dynamic> json) =>
+      _$SetExerciseFromJson(json);
+}
+
 /// A set exactly as a server workout version defines it; durations in seconds.
+/// The technique keeps the API value, such as `HALF_CRIMP`.
 @freezed
 abstract class WorkoutSet with _$WorkoutSet {
   const factory WorkoutSet({
@@ -27,6 +41,9 @@ abstract class WorkoutSet with _$WorkoutSet {
     required int restBetweenRepetitionsSeconds,
     required int restAfterSetSeconds,
     required List<SetGrip> grips,
+    SetExercise? exercise,
+    String? technique,
+    double? addedLoadKg,
   }) = _WorkoutSet;
 
   factory WorkoutSet.fromJson(Map<String, dynamic> json) =>

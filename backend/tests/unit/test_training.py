@@ -385,8 +385,12 @@ async def test_edit_rejects_stale_if_match_version():
 
     with pytest.raises(Conflict):
         await service.edit(
-            uuid4(), DEFINITION, USER, expected_version=2,
-            idempotency_key="stale-edit-1", payload_hash="a" * 64,
+            uuid4(),
+            DEFINITION,
+            USER,
+            expected_version=2,
+            idempotency_key="stale-edit-1",
+            payload_hash="a" * 64,
         )
     repository.add_workout.assert_not_called()
 
@@ -402,8 +406,12 @@ async def test_execution_idempotency_returns_existing_history_entry():
     service = _service_for_idempotency_tests(repository)
 
     result = await service.record(
-        existing.workout_id, existing.workout_version, existing.performed_at, USER,
-        idempotency_key="retry-execution-1", payload_hash="a" * 64,
+        existing.workout_id,
+        existing.workout_version,
+        existing.performed_at,
+        USER,
+        idempotency_key="retry-execution-1",
+        payload_hash="a" * 64,
     )
 
     assert result is existing

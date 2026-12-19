@@ -1,17 +1,25 @@
 import 'package:chwytak/app/app_router.dart';
-import 'package:chwytak/app/app_state.dart';
-import 'package:chwytak/app/providers.dart';
+import 'package:chwytak/app/composition.dart';
 import 'package:chwytak/core/database/app_database.dart';
+import 'package:chwytak/core/database/database_provider.dart';
+import 'package:chwytak/core/network/mobile_api_client.dart';
 import 'package:chwytak/core/storage/preference_keys.dart';
+import 'package:chwytak/core/storage/preferences_store.dart';
+import 'package:chwytak/core/sync/sync_providers.dart';
 import 'package:chwytak/core/theme/app_colors.dart';
 import 'package:chwytak/core/theme/app_theme.dart';
 import 'package:chwytak/core/utils/formatters.dart';
+import 'package:chwytak/features/boards/data/drift_board_repository.dart';
 import 'package:chwytak/features/boards/domain/board_catalog.dart';
 import 'package:chwytak/features/boards/widgets/board_map.dart';
 import 'package:chwytak/features/history/domain/workout_execution.dart';
 import 'package:chwytak/features/history/presentation/training_week.dart';
+import 'package:chwytak/features/workouts/application/workouts_providers.dart';
+import 'package:chwytak/features/workouts/data/drift_session_repository.dart';
+import 'package:chwytak/features/workouts/data/drift_workout_repository.dart';
+import 'package:chwytak/features/workouts/data/workout_plan_rows.dart';
+import 'package:chwytak/features/workouts/data/workout_plans_dao.dart';
 import 'package:chwytak/features/workouts/domain/hold_assignment.dart';
-import 'package:chwytak/features/workouts/domain/workout.dart';
 import 'package:chwytak/features/workouts/domain/workout_catalog.dart';
 import 'package:chwytak/features/workouts/domain/workout_session.dart';
 import 'package:chwytak/features/workouts/presentation/hand_picker.dart';
@@ -20,6 +28,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:material_ui/material_ui.dart';
+
+import '../support/fakes.dart';
 
 class _Signals extends Fake implements TrainingSignals {
   bool awake = false;
@@ -32,83 +42,99 @@ class _Signals extends Fake implements TrainingSignals {
   void play(TrainingCue cue) => cues.add(cue);
 }
 
-class _Controller extends AppController {
-  String? deleted;
-  Object? saveError;
-  @override
-  AppState build() => AppState(
-    boards: initialBoards,
-    workouts: [
-      ...initialWorkouts,
-      initialWorkouts.first.copyWith(
-        id: 'mine',
-        name: 'Testowy plan',
-        isSystem: false,
-      ),
-    ],
-    executions: const [],
-    selectedBoardId: initialBoards.last.id,
-    lastWorkoutId: null,
-    themeMode: ThemeMode.dark,
-    pendingSyncCount: 0,
-    conflictSyncCount: 0,
-    isAuthenticated: false,
+/// One phone: an in-memory database with the bundled boards and plans, one
+/// private plan and the last board chosen; signed out.
+class _Device {
+  _Device({this.signedIn = false}) : db = memoryDatabase() {
+    api = fakeClient(backend, refreshToken: signedIn ? 'refresh-0' : null);
+    _openDevices.add(this);
+  }
+
+  final AppDatabase db;
+  final bool signedIn;
+  final backend = FakeBackend()..issueTokens();
+  late final MobileApiClient api;
+  bool _prepared = false;
+
+  /// A session to store before the app opens.
+  WorkoutSession? initialSession;
+
+  Future<void> prepare() async {
+    if (_prepared) return;
+    _prepared = true;
+    await DriftBoardRepository(db, api).seedBuiltIns();
+    await DriftWorkoutRepository(db, api).seedBuiltIns();
+    await PreferencesStore(db)
+        .set(PreferenceKeys.selectedBoardId, initialBoards.last.id);
+    await db
+        .into(db.workoutPlans)
+        .insert(
+          encodePlan(
+            initialWorkouts.first.copyWith(
+              id: 'mine',
+              name: 'Testowy plan',
+              isSystem: false,
+            ),
+          ),
+        );
+    if (initialSession case final session?) {
+      await DriftSessionRepository(db).save(session);
+    }
+    if (signedIn) {
+      await api.initialize();
+      // An edit that has not reached the server yet.
+      await DriftWorkoutRepository(db, api).save(
+        initialWorkouts.first.copyWith(
+          id: 'mine',
+          name: 'Testowy plan',
+          isSystem: false,
+        ),
+      );
+    }
+  }
+
+  Future<WorkoutSession?> session() => DriftSessionRepository(db).getLast();
+
+  Future<bool> hasPlan(String id) async =>
+      await WorkoutPlansDao(db).byId(id) != null;
+
+  Future<String?> preference(String key) => PreferencesStore(db).get(key);
+
+  /// Makes every later plan write fail, like a full disk.
+  Future<void> failPlanWrites() => db.customStatement(
+    'CREATE TRIGGER fail_plan_writes BEFORE INSERT ON workout_plans '
+    "BEGIN SELECT RAISE(ABORT, 'disk full'); END",
   );
-
-  @override
-  Future<void> selectWorkout(String workoutId) async {
-    state = state.copyWith(lastWorkoutId: workoutId);
-  }
-
-  @override
-  Future<void> deleteWorkout(String workoutId) async {
-    deleted = workoutId;
-  }
-
-  @override
-  Future<void> saveWorkout(WorkoutTemplate workout) async {
-    if (saveError case final error?) throw error;
-    state = state.copyWith(workouts: [...state.workouts, workout]);
-  }
 }
 
-class _Database extends Fake implements AppDatabase {
-  WorkoutSession? saved;
-  final preferences = <String, String>{};
-  @override
-  Future<WorkoutSession?> getLastSession() async => saved;
-  @override
-  Future<void> saveSession(WorkoutSession session) async {
-    saved = session;
-  }
+/// Closed after each test outside the widget test's fake clock, where
+/// closing a database would never finish.
+final _openDevices = <_Device>[];
 
-  @override
-  Future<void> setPreference(String preferenceKey, String value) async {
-    preferences[preferenceKey] = value;
-  }
-
-  @override
-  Future<String?> getPreference(String preferenceKey) async =>
-      preferences[preferenceKey];
-}
-
-Future<_Controller> _open(
+Future<_Device> _open(
   WidgetTester tester, {
   bool narrow = false,
-  _Database? database,
+  _Device? device,
   _Signals? signals,
   bool reduceMotion = false,
 }) async {
   tester.view.devicePixelRatio = 1;
   tester.view.physicalSize = Size(narrow ? 320 : 410, 800);
   addTearDown(tester.view.reset);
-  final controller = _Controller();
+  final current = device ?? _Device();
+  // Real time: seeding and signing in await I/O the fake clock never runs.
+  await tester.runAsync(current.prepare);
   await tester.pumpWidget(
     ProviderScope(
+      retry: (_, _) => null,
       overrides: [
+        ...appOverrides(
+          database: current.db,
+          api: current.api,
+          auth: ApiAuthGateway(current.api),
+        ),
+        connectivityProvider.overrideWithValue(null),
         trainingSignalsProvider.overrideWithValue(signals ?? _Signals()),
-        appControllerProvider.overrideWith(() => controller),
-        databaseProvider.overrideWithValue(database ?? _Database()),
       ],
       child: Consumer(
         builder: (context, ref, _) => MaterialApp.router(
@@ -126,7 +152,7 @@ Future<_Controller> _open(
     ),
   );
   await tester.pumpAndSettle();
-  return controller;
+  return current;
 }
 
 Future<void> _tap(WidgetTester tester, String text) async {
@@ -139,6 +165,12 @@ Future<void> _tap(WidgetTester tester, String text) async {
 
 void main() {
   setUpAll(() => initializeDateFormatting('pl_PL'));
+  tearDown(() async {
+    for (final device in _openDevices) {
+      await device.db.close();
+    }
+    _openDevices.clear();
+  });
 
   test('Polish labels handle teen exceptions', () {
     expect([1, 2, 12, 23].map(setsLabel), [
@@ -206,7 +238,7 @@ void main() {
   testWidgets(
     'board search resets and private deletion requires confirmation',
     (tester) async {
-      final controller = await _open(tester);
+      final device = await _open(tester);
       await _tap(tester, 'Treningi');
       await tester.enterText(find.byType(TextField), '2000');
       await tester.pumpAndSettle();
@@ -227,11 +259,11 @@ void main() {
         findsOneWidget,
       );
       await _tap(tester, 'Anuluj');
-      expect(controller.deleted, isNull);
+      expect(await device.hasPlan('mine'), isTrue);
       await _tap(tester, 'Usuń plan');
       await tester.tap(find.widgetWithText(FilledButton, 'Usuń plan'));
       await tester.pumpAndSettle();
-      expect(controller.deleted, 'mine');
+      expect(await device.hasPlan('mine'), isFalse);
     },
   );
 
@@ -355,8 +387,7 @@ void main() {
   testWidgets('an unsaved plan draft comes back when the editor reopens', (
     tester,
   ) async {
-    final database = _Database();
-    await _open(tester, database: database);
+    final device = await _open(tester);
     await _tap(tester, 'Nowy plan');
     await tester.enterText(
       find.widgetWithText(TextFormField, 'Nazwa treningu'),
@@ -364,7 +395,7 @@ void main() {
     );
     await tester.pump(const Duration(milliseconds: 500));
     expect(
-      database.preferences[PreferenceKeys.workoutEditorDraft(null)],
+      await device.preference(PreferenceKeys.workoutEditorDraft(null)),
       contains('Szkic siłowy'),
     );
     await tester.pageBack();
@@ -394,8 +425,8 @@ void main() {
   testWidgets('a failed save keeps the editor usable and says so', (
     tester,
   ) async {
-    final controller = await _open(tester);
-    controller.saveError = StateError('disk full');
+    final device = await _open(tester);
+    await device.failPlanWrites();
     await _tap(tester, 'Treningi');
     await _tap(tester, 'Moje');
     await _tap(tester, 'Testowy plan');
@@ -418,9 +449,10 @@ void main() {
   });
 
   test('saving two favorites together keeps both IDs', () async {
-    final database = _Database();
+    final db = memoryDatabase();
+    addTearDown(db.close);
     final container = ProviderContainer(
-      overrides: [databaseProvider.overrideWithValue(database)],
+      overrides: [appDatabaseProvider.overrideWithValue(db)],
     );
     addTearDown(container.dispose);
     final favorites = container.read(favoritePlansProvider.notifier);
@@ -435,14 +467,14 @@ void main() {
   testWidgets(
     'favorites persist across launches and can be removed from details',
     (tester) async {
-      final database = _Database();
-      await _open(tester, database: database);
+      final database = _Device();
+      await _open(tester, device: database);
       await _tap(tester, 'Treningi');
       await tester.tap(find.byTooltip('Dodaj do ulubionych').first);
       await tester.pumpAndSettle();
       expect(find.byTooltip('Usuń z ulubionych'), findsOneWidget);
       await tester.pumpWidget(const SizedBox());
-      await _open(tester, database: database);
+      await _open(tester, device: database);
       await _tap(tester, 'Treningi');
       await _tap(tester, 'Ulubione');
       expect(find.text('Repeaters 7:3'), findsNothing);
@@ -477,10 +509,10 @@ void main() {
   testWidgets(
     'finished session shows plan totals without automatically recording it',
     (tester) async {
-      final database = _Database();
+      final database = _Device();
       final plan = initialWorkouts.last;
       final now = DateTime.utc(2026, 12, 17);
-      database.saved = WorkoutSession(
+      database.initialSession = WorkoutSession(
         id: 'done',
         templateId: plan.id,
         boardId: plan.boardId,
@@ -494,7 +526,7 @@ void main() {
         status: SessionStatus.completed,
         isPaused: false,
       );
-      await _open(tester, database: database, reduceMotion: true);
+      await _open(tester, device: database, reduceMotion: true);
       await _tap(tester, 'Zobacz plan');
       await _tap(tester, 'Przejdź do treningu');
       expect(find.text('Trening ukończony'), findsOneWidget);
@@ -502,7 +534,7 @@ void main() {
       expect(find.text('5'), findsNWidgets(2));
       await _tap(tester, 'Zapisz w historii');
       await _tap(tester, 'Jeszcze nie');
-      expect(database.saved?.status, SessionStatus.completed);
+      expect((await database.session())?.status, SessionStatus.completed);
       await tester.pumpWidget(const SizedBox());
     },
   );
@@ -510,9 +542,9 @@ void main() {
   testWidgets('rest controls rotate, pause on exit and resume from home', (
     tester,
   ) async {
-    final db = _Database();
+    final db = _Device();
     final signals = _Signals();
-    await _open(tester, database: db, signals: signals);
+    await _open(tester, device: db, signals: signals);
     await _tap(tester, 'Zobacz plan');
     await _tap(tester, 'Przejdź do treningu');
     expect(signals.awake, isFalse);
@@ -522,31 +554,34 @@ void main() {
     expect(find.text('+15 s przerwy'), findsNothing);
     await _tap(tester, 'Pomiń etap');
     expect(signals.cues, [TrainingCue.hang, TrainingCue.release]);
-    final end = db.saved!.phaseEndsAt!;
+    final end = (await db.session())!.phaseEndsAt!;
     tester.view.physicalSize = const Size(740, 330);
     await tester.pumpAndSettle();
     await _tap(tester, '+15 s przerwy');
-    expect(db.saved!.phaseEndsAt, end.add(const Duration(seconds: 15)));
+    expect(
+      (await db.session())!.phaseEndsAt,
+      end.add(const Duration(seconds: 15)),
+    );
     await _tap(tester, 'Pauza');
     expect(signals.awake, isFalse);
     await _tap(tester, 'Wznów');
     await tester.pageBack();
     await tester.pumpAndSettle();
-    expect(db.saved!.isPaused, isTrue);
+    expect((await db.session())!.isPaused, isTrue);
     expect(signals.awake, isFalse);
     tester.view.physicalSize = const Size(410, 800);
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Wróć'));
     await tester.pumpAndSettle();
     expect(find.textContaining('Seria 2'), findsOneWidget);
-    final id = db.saved!.id;
+    final id = (await db.session())!.id;
     await _tap(tester, 'Wznów trening');
-    expect(db.saved!.id, id);
-    expect(db.saved!.isPaused, isFalse);
+    expect((await db.session())!.id, id);
+    expect((await db.session())!.isPaused, isFalse);
     expect(signals.awake, isTrue);
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
     await tester.pump();
-    expect(db.saved!.isPaused, isTrue);
+    expect((await db.session())!.isPaused, isTrue);
     expect(signals.awake, isFalse);
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     await tester.pumpWidget(const SizedBox());
@@ -557,8 +592,8 @@ void main() {
   ) async {
     final plan = initialWorkouts.last;
     final now = DateTime.utc(2026, 12, 17);
-    final db = _Database()
-      ..saved = WorkoutSession(
+    final db = _Device()
+      ..initialSession = WorkoutSession(
         id: 'last-hang',
         templateId: plan.id,
         boardId: plan.boardId,
@@ -572,13 +607,13 @@ void main() {
         pausedRemainingSeconds: 7,
       );
     final signals = _Signals();
-    await _open(tester, database: db, signals: signals);
+    await _open(tester, device: db, signals: signals);
     await _tap(tester, 'Wznów trening');
     expect(signals.awake, isTrue);
     await _tap(tester, 'Pomiń etap');
     expect(signals.cues, [TrainingCue.release]);
     expect(signals.awake, isFalse);
-    expect(db.saved!.status, SessionStatus.completed);
+    expect((await db.session())!.status, SessionStatus.completed);
     await tester.pageBack();
     await tester.pumpAndSettle();
     expect(find.text('Wznów trening'), findsNothing);
@@ -588,20 +623,46 @@ void main() {
     tester,
   ) async {
     final signals = _Signals();
-    final db = _Database();
-    await _open(tester, database: db, signals: signals);
+    final db = _Device();
+    await _open(tester, device: db, signals: signals);
     await _tap(tester, 'Zobacz plan');
     await _tap(tester, 'Przejdź do treningu');
     await tester.tap(find.byTooltip('Wycisz sygnały'));
     await tester.pumpAndSettle();
     await _tap(tester, 'Rozpocznij trening');
     await _tap(tester, 'Pomiń etap');
-    expect(db.saved!.phase, WorkoutPhase.hang);
+    expect((await db.session())!.phase, WorkoutPhase.hang);
     expect(signals.cues, isEmpty);
     await tester.pageBack();
     await tester.pumpAndSettle();
     await _tap(tester, 'Przejdź do treningu');
     expect(find.byTooltip('Włącz sygnały'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('signing out warns about unsent changes and clears the account', (
+    tester,
+  ) async {
+    final device = _Device(signedIn: true);
+    device.backend.on('POST /auth/logout', (_) => const FakeResponse(204));
+    await _open(tester, device: device);
+    await _tap(tester, 'Profil');
+    await _tap(tester, 'Wyloguj się');
+    expect(find.text('Niewysłane zmiany'), findsOneWidget);
+    await _tap(tester, 'Anuluj');
+    expect(find.text('Wyloguj się'), findsOneWidget);
+    expect(await device.hasPlan('mine'), isTrue);
+
+    await _tap(tester, 'Wyloguj się');
+    await _tap(tester, 'Wyloguj mimo to');
+
+    expect(
+      find.text('Wylogowano. Dane konta usunięto z tego urządzenia.'),
+      findsOneWidget,
+    );
+    expect(find.text('Zaloguj przez Google'), findsOneWidget);
+    expect(await device.hasPlan('mine'), isFalse);
+    expect(device.backend.calls, contains('POST /auth/logout'));
     await tester.pumpWidget(const SizedBox());
   });
 

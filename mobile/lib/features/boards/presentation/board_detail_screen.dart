@@ -1,9 +1,10 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../../app/providers.dart';
 import '../../../core/widgets/training_ui.dart';
+import '../application/boards_providers.dart';
 import '../domain/board.dart';
+import '../domain/board_repository.dart';
 import '../widgets/board_map.dart';
 
 class BoardDetailScreen extends ConsumerStatefulWidget {
@@ -18,15 +19,16 @@ class _BoardDetailScreenState extends ConsumerState<BoardDetailScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final state = ref.watch(appControllerProvider);
-    final board = state.boardById(widget.boardId);
+    final board = (ref.watch(boardsProvider).value ?? const []).byId(
+      widget.boardId,
+    );
     if (board == null) {
       return Scaffold(
         appBar: AppBar(),
         body: const Center(child: Text('Nie znaleziono chwytotablicy.')),
       );
     }
-    final isSelected = state.selectedBoardId == board.id;
+    final isSelected = ref.watch(selectedBoardIdProvider) == board.id;
 
     return Scaffold(
       appBar: AppBar(title: const Text('Tablica')),
@@ -35,9 +37,7 @@ class _BoardDetailScreenState extends ConsumerState<BoardDetailScreen> {
           onPressed: isSelected
               ? null
               : () async {
-                  await ref
-                      .read(appControllerProvider.notifier)
-                      .selectBoard(board.id);
+                  await ref.read(boardsControllerProvider).select(board.id);
                   if (context.mounted) {
                     ScaffoldMessenger.of(context).showSnackBar(
                       SnackBar(content: Text('Wybrano ${board.name}.')),

@@ -3,17 +3,24 @@ import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../../app/providers.dart';
 import '../../../core/config/app_assets.dart';
 import '../../../core/routing/app_routes.dart';
+import '../../../core/sync/sync_providers.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../core/widgets/section_header.dart';
 import '../../../core/widgets/training_ui.dart';
+import '../../auth/application/auth_controller.dart';
+import '../../boards/application/boards_providers.dart';
 import '../../boards/domain/board.dart';
+import '../../boards/domain/board_repository.dart';
 import '../../boards/widgets/board_map.dart';
+import '../../history/application/history_providers.dart';
 import '../../history/presentation/training_week.dart';
+import '../../sync/application/sync_controller.dart';
+import '../../workouts/application/workouts_providers.dart';
 import '../../workouts/domain/workout.dart';
+import '../../workouts/domain/workout_repository.dart';
 import '../../workouts/domain/workout_rules.dart';
 import '../../workouts/domain/workout_session.dart';
 import '../../workouts/presentation/workout_labels.dart';
@@ -23,24 +30,23 @@ class HomeScreen extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final state = ref.watch(appControllerProvider);
+    final boards = ref.watch(boardsProvider).value ?? const [];
+    final plans = ref.watch(workoutsProvider).value ?? const [];
+    final signedIn = ref.watch(authControllerProvider);
+    final refreshing = ref.watch(syncControllerProvider);
+    final conflicts = ref.watch(syncStatusProvider).value?.conflicts ?? 0;
     final today = DateTime.now();
-    final selected = state.boardById(state.selectedBoardId);
-    final last = state.lastWorkout;
-    final session = ref.watch(lastSessionProvider).asData?.value;
-    final interrupted = session == null
-        ? null
-        : state.workoutById(session.templateId);
+    final selected = boards.byId(ref.watch(selectedBoardIdProvider));
+    final last = ref.watch(lastWorkoutProvider);
+    final session = ref.watch(lastSessionProvider).value;
+    final interrupted = session == null ? null : plans.byId(session.templateId);
     final canResume =
         interrupted != null && canResumeSession(session!, interrupted);
     final plan = canResume
         ? interrupted
-        : last ??
-              state.workouts
-                  .where((w) => w.boardId == selected?.id)
-                  .firstOrNull;
+        : last ?? plans.where((w) => w.boardId == selected?.id).firstOrNull;
     final theme = Theme.of(context);
-    final status = state.isAuthenticated ? 'Konto Google' : 'Tryb lokalny';
+    final status = signedIn ? 'Konto Google' : 'Tryb lokalny';
 
     return Scaffold(
       body: SafeArea(
@@ -68,16 +74,16 @@ class HomeScreen extends ConsumerWidget {
                     ),
                   ),
                 ),
-                if (state.isAuthenticated)
+                if (signedIn)
                   IconButton(
                     tooltip: 'Odśwież plany i tablice',
-                    onPressed: state.isRefreshing
+                    onPressed: refreshing
                         ? null
                         : () async {
                             try {
                               await ref
-                                  .read(appControllerProvider.notifier)
-                                  .refreshFromApi();
+                                  .read(syncControllerProvider.notifier)
+                                  .synchronize();
                             } catch (_) {
                               if (context.mounted) {
                                 ScaffoldMessenger.of(context).showSnackBar(
@@ -90,7 +96,7 @@ class HomeScreen extends ConsumerWidget {
                               }
                             }
                           },
-                    icon: state.isRefreshing
+                    icon: refreshing
                         ? const SizedBox.square(
                             dimension: 20,
                             child: CircularProgressIndicator(strokeWidth: 2),
@@ -101,7 +107,7 @@ class HomeScreen extends ConsumerWidget {
                   tooltip: '$status • Profil',
                   onPressed: () => context.go(AppRoutes.profile),
                   icon: Icon(
-                    state.isAuthenticated
+                    signedIn
                         ? Icons.person_rounded
                         : Icons.account_circle_outlined,
                     size: 28,
@@ -123,7 +129,7 @@ class HomeScreen extends ConsumerWidget {
               Reveal(
                 child: _PlanCard(
                   plan: plan,
-                  board: state.boardById(plan.boardId),
+                  board: boards.byId(plan.boardId),
                   last: last != null,
                   session: canResume ? session : null,
                 ),
@@ -153,20 +159,18 @@ class HomeScreen extends ConsumerWidget {
             Reveal(
               delay: const Duration(milliseconds: 65),
               child: TrainingWeek(
-                executions: state.executions,
+                executions: ref.watch(historyProvider).value ?? const [],
                 today: today,
                 onTap: () => context.go(AppRoutes.progress),
               ),
             ),
-            if (state.conflictSyncCount > 0)
+            if (conflicts > 0)
               ListTile(
                 leading: Icon(
                   Icons.warning_amber_rounded,
                   color: theme.colorScheme.error,
                 ),
-                title: Text(
-                  'Konflikty synchronizacji (${state.conflictSyncCount})',
-                ),
+                title: Text('Konflikty synchronizacji ($conflicts)'),
                 subtitle: const Text('Wybierz wersję planu w profilu.'),
                 onTap: () => context.go(AppRoutes.profile),
               ),

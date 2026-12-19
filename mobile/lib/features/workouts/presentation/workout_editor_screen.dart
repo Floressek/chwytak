@@ -6,13 +6,16 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:uuid/uuid.dart';
 
-import '../../../app/providers.dart';
 import '../../../core/routing/app_routes.dart';
 import '../../../core/storage/preference_keys.dart';
+import '../../../core/storage/preferences_store.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../core/widgets/training_ui.dart';
+import '../../boards/application/boards_providers.dart';
 import '../../boards/domain/board.dart';
+import '../../boards/domain/board_repository.dart';
 import '../../boards/widgets/board_map.dart';
+import '../application/workouts_providers.dart';
 import '../domain/hold_assignment.dart';
 import '../domain/workout.dart';
 import '../domain/workout_limits.dart';
@@ -37,8 +40,9 @@ class _WorkoutEditorScreenState extends ConsumerState<WorkoutEditorScreen> {
   late final TextEditingController _descriptionController;
   late final TextEditingController _warmupController;
   late String _boardId;
-  late WorkoutLevel _level;
+  WorkoutLevel? _level;
   late List<_ExerciseDraft> _exercises;
+  bool _loaded = false;
   bool _saving = false;
   bool _requiresBoardRemap = false;
   bool _hasEditedDraft = false;
@@ -51,14 +55,20 @@ class _WorkoutEditorScreenState extends ConsumerState<WorkoutEditorScreen> {
   @override
   void initState() {
     super.initState();
-    final state = ref.read(appControllerProvider);
+    unawaited(_load());
+  }
+
+  /// Reads the plan from storage rather than the plan list, which may not yet
+  /// include a copy saved just before opening the editor.
+  Future<void> _load() async {
     final existing = widget.workoutId == null
         ? null
-        : state.workoutById(widget.workoutId!);
-
+        : await ref.read(workoutRepositoryProvider).getById(widget.workoutId!);
+    if (!mounted) return;
+    final boards = ref.read(boardsProvider).value ?? const [];
     final existingBoard = existing == null
         ? null
-        : state.boardById(existing.boardId);
+        : boards.byId(existing.boardId);
     final existingBoardIsSupported = existingBoard != null;
     bool exerciseHoldsAreSupported(WorkoutExercise exercise) =>
         exercise.allHoldIds.every(
@@ -85,8 +95,8 @@ class _WorkoutEditorScreenState extends ConsumerState<WorkoutEditorScreen> {
     );
     _boardId = existingBoardIsSupported
         ? existing!.boardId
-        : state.selectedBoardId;
-    _level = existing?.level ?? WorkoutLevel.beginner;
+        : ref.read(selectedBoardIdProvider);
+    _level = existing?.level;
 
     const defaultHolds = <String>[];
     _exercises =
@@ -106,31 +116,32 @@ class _WorkoutEditorScreenState extends ConsumerState<WorkoutEditorScreen> {
             defaultHoldIds: defaultHolds,
           ),
         ];
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      unawaited(_restoreDraft());
-    });
+    setState(() => _loaded = true);
+    await _restoreDraft();
   }
 
   @override
   void dispose() {
     _draftSaveTimer?.cancel();
-    if (!_discardDraftOnDispose) {
-      // Capture the draft before disposing its text controllers.
-      unawaited(_persistDraftNow());
-    }
-    _nameController.dispose();
-    _descriptionController.dispose();
-    _warmupController.dispose();
-    for (final exercise in _exercises) {
-      exercise.dispose();
+    if (_loaded) {
+      if (!_discardDraftOnDispose) {
+        // Capture the draft before disposing its text controllers.
+        unawaited(_persistDraftNow());
+      }
+      _nameController.dispose();
+      _descriptionController.dispose();
+      _warmupController.dispose();
+      for (final exercise in _exercises) {
+        exercise.dispose();
+      }
     }
     super.dispose();
   }
 
   Future<void> _restoreDraft() async {
     final raw = await ref
-        .read(databaseProvider)
-        .getPreference(_draftPreferenceKey);
+        .read(preferencesStoreProvider)
+        .get(_draftPreferenceKey);
     if (raw == null || !mounted || _hasEditedDraft) return;
 
     try {
@@ -143,12 +154,12 @@ class _WorkoutEditorScreenState extends ConsumerState<WorkoutEditorScreen> {
           )
           .toList();
       if (restoredExercises.isEmpty) return;
-      final state = ref.read(appControllerProvider);
+      final boards = ref.read(boardsProvider).value ?? const [];
       final restoredBoardId = json['boardId'] as String?;
       final restoredBoard =
-          (restoredBoardId == null ? null : state.boardById(restoredBoardId)) ??
-          state.boardById(_boardId);
-      if (restoredBoardId != null && state.boardById(restoredBoardId) == null) {
+          (restoredBoardId == null ? null : boards.byId(restoredBoardId)) ??
+          boards.byId(_boardId);
+      if (restoredBoardId != null && boards.byId(restoredBoardId) == null) {
         _requiresBoardRemap = true;
       }
       final validHoldIds =
@@ -181,12 +192,8 @@ class _WorkoutEditorScreenState extends ConsumerState<WorkoutEditorScreen> {
         if (restoredBoard != null) {
           _boardId = restoredBoard.id;
         }
-        final levelName = json['level'] as String?;
-        if (levelName != null) {
-          _level = WorkoutLevel.values.firstWhere(
-            (level) => level.name == levelName,
-            orElse: () => _level,
-          );
+        if (json.containsKey('level')) {
+          _level = WorkoutLevel.values.asNameMap()[json['level']];
         }
         for (final exercise in _exercises) {
           exercise.dispose();
@@ -213,7 +220,7 @@ class _WorkoutEditorScreenState extends ConsumerState<WorkoutEditorScreen> {
       'description': _descriptionController.text,
       'warmupSeconds': _warmupController.text,
       'boardId': _boardId,
-      'level': _level.name,
+      'level': _level?.name,
       'exercises': _exercises
           .map((exercise) => exercise.toDraftJson())
           .toList(),
@@ -221,8 +228,8 @@ class _WorkoutEditorScreenState extends ConsumerState<WorkoutEditorScreen> {
     };
     try {
       await ref
-          .read(databaseProvider)
-          .setPreference(_draftPreferenceKey, jsonEncode(payload));
+          .read(preferencesStoreProvider)
+          .set(_draftPreferenceKey, jsonEncode(payload));
     } catch (_) {
       // Draft autosave must not interrupt workout creation or editing.
     }
@@ -310,6 +317,10 @@ class _WorkoutEditorScreenState extends ConsumerState<WorkoutEditorScreen> {
     return null;
   }
 
+  String? _validateDescription(String? value) => isValidDescription(value ?? '')
+      ? null
+      : 'Opis może mieć najwyżej ${WorkoutLimits.maxDescriptionLength} znaków';
+
   String? _validateLoad(String? value) => parseLoadKg(value ?? '').isValid
       ? null
       : 'Podaj obciążenie od 0 do ${WorkoutLimits.maxLoadKg} kg.';
@@ -317,8 +328,18 @@ class _WorkoutEditorScreenState extends ConsumerState<WorkoutEditorScreen> {
   bool _validateExercises() {
     for (var index = 0; index < _exercises.length; index++) {
       final exercise = _exercises[index];
-      if (exercise.nameController.text.trim().isEmpty) {
-        _showValidationError('Podaj nazwę ćwiczenia ${index + 1}.');
+      if (!isValidName(exercise.nameController.text)) {
+        _showValidationError(
+          'Ćwiczenie ${index + 1}: podaj nazwę do '
+          '${WorkoutLimits.maxNameLength} znaków.',
+        );
+        return false;
+      }
+      if (!isValidDescription(exercise.descriptionController.text)) {
+        _showValidationError(
+          'Ćwiczenie ${index + 1}: opis może mieć najwyżej '
+          '${WorkoutLimits.maxDescriptionLength} znaków.',
+        );
         return false;
       }
       final values =
@@ -477,12 +498,12 @@ class _WorkoutEditorScreenState extends ConsumerState<WorkoutEditorScreen> {
       return;
     }
 
-    final state = ref.read(appControllerProvider);
+    // The stored plan, with any server version a sync added meanwhile.
     final existing = widget.workoutId == null
         ? null
-        : state.workoutById(widget.workoutId!);
-    final board = state.boardById(_boardId);
-    if (board == null) return;
+        : await ref.read(workoutRepositoryProvider).getById(widget.workoutId!);
+    final board = (ref.read(boardsProvider).value ?? const []).byId(_boardId);
+    if (board == null || !mounted) return;
 
     final exercises = _exercises.map((draft) => draft.toExercise()).toList();
     final saved = WorkoutTemplate(
@@ -514,7 +535,7 @@ class _WorkoutEditorScreenState extends ConsumerState<WorkoutEditorScreen> {
 
     setState(() => _saving = true);
     try {
-      await ref.read(appControllerProvider.notifier).saveWorkout(saved);
+      await ref.read(workoutsControllerProvider).save(saved);
     } catch (_) {
       // The draft stays stored, so nothing typed so far is lost.
       if (mounted) {
@@ -525,7 +546,7 @@ class _WorkoutEditorScreenState extends ConsumerState<WorkoutEditorScreen> {
     }
     _discardDraftOnDispose = true;
     _draftSaveTimer?.cancel();
-    await ref.read(databaseProvider).deletePreference(_draftPreferenceKey);
+    await ref.read(preferencesStoreProvider).delete(_draftPreferenceKey);
     if (mounted) {
       setState(() => _saving = false);
       context.go(AppRoutes.workout(saved.id));
@@ -846,9 +867,11 @@ class _WorkoutEditorScreenState extends ConsumerState<WorkoutEditorScreen> {
           TextFormField(
             controller: draft.nameController,
             decoration: const InputDecoration(labelText: 'Nazwa ćwiczenia'),
-            validator: (value) => value == null || value.trim().isEmpty
+            validator: (value) => isValidName(value ?? '')
+                ? null
+                : (value ?? '').trim().isEmpty
                 ? 'Podaj nazwę ćwiczenia'
-                : null,
+                : 'Nazwa może mieć najwyżej ${WorkoutLimits.maxNameLength} znaków',
             onChanged: (_) => setState(() {
               _scheduleDraftSave();
             }),
@@ -859,6 +882,7 @@ class _WorkoutEditorScreenState extends ConsumerState<WorkoutEditorScreen> {
             minLines: 1,
             maxLines: 3,
             decoration: const InputDecoration(labelText: 'Opis / instrukcja'),
+            validator: _validateDescription,
             onChanged: (_) => _scheduleDraftSave(),
           ),
           const SizedBox(height: 16),
@@ -1004,8 +1028,14 @@ class _WorkoutEditorScreenState extends ConsumerState<WorkoutEditorScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final state = ref.watch(appControllerProvider);
-    final board = state.boardById(_boardId);
+    final boards = ref.watch(boardsProvider).value ?? const [];
+    if (!_loaded) {
+      return Scaffold(
+        appBar: AppBar(),
+        body: const Center(child: CircularProgressIndicator()),
+      );
+    }
+    final board = boards.byId(_boardId);
 
     return Scaffold(
       appBar: AppBar(
@@ -1046,7 +1076,7 @@ class _WorkoutEditorScreenState extends ConsumerState<WorkoutEditorScreen> {
             TextFormField(
               controller: _nameController,
               decoration: const InputDecoration(labelText: 'Nazwa treningu'),
-              validator: (value) => isValidPlanName(value ?? '')
+              validator: (value) => isValidName(value ?? '')
                   ? null
                   : (value ?? '').trim().isEmpty
                   ? 'Podaj nazwę treningu'
@@ -1058,20 +1088,22 @@ class _WorkoutEditorScreenState extends ConsumerState<WorkoutEditorScreen> {
               minLines: 2,
               maxLines: 4,
               decoration: const InputDecoration(labelText: 'Opis treningu'),
+              validator: _validateDescription,
             ),
             const SizedBox(height: 10),
-            DropdownButtonFormField<WorkoutLevel>(
+            DropdownButtonFormField<WorkoutLevel?>(
               isExpanded: true,
               initialValue: _level,
               decoration: const InputDecoration(labelText: 'Poziom trudności'),
-              items: WorkoutLevel.values.map((level) {
-                return DropdownMenuItem(
-                  value: level,
-                  child: Text(levelLabel(level)),
-                );
-              }).toList(),
+              items: [
+                for (final level in [null, ...WorkoutLevel.values])
+                  DropdownMenuItem(
+                    value: level,
+                    child: Text(levelLabel(level)),
+                  ),
+              ],
               onChanged: (value) => setState(() {
-                _level = value ?? _level;
+                _level = value;
                 _scheduleDraftSave();
               }),
             ),
@@ -1083,7 +1115,7 @@ class _WorkoutEditorScreenState extends ConsumerState<WorkoutEditorScreen> {
                   isDense: true,
                   isExpanded: true,
                   value: _boardId,
-                  items: state.boards
+                  items: boards
                       .map(
                         (board) => DropdownMenuItem(
                           value: board.id,

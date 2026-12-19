@@ -2,14 +2,17 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../../app/providers.dart';
 import '../../../core/routing/app_routes.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../core/widgets/section_header.dart';
 import '../../../core/widgets/training_ui.dart';
+import '../../boards/application/boards_providers.dart';
+import '../../boards/domain/board_repository.dart';
 import '../../boards/widgets/board_map.dart';
-import '../../media/workout_video_player.dart';
+import '../../media/presentation/workout_video_player.dart';
+import '../application/workouts_providers.dart';
 import '../domain/workout.dart';
+import '../domain/workout_repository.dart';
 import 'favorite_button.dart';
 import 'workout_labels.dart';
 
@@ -19,20 +22,23 @@ class WorkoutDetailScreen extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final state = ref.watch(appControllerProvider);
-    final workout = state.workoutById(workoutId);
+    final workout = (ref.watch(workoutsProvider).value ?? const []).byId(
+      workoutId,
+    );
     if (workout == null) {
       return Scaffold(
         appBar: AppBar(),
         body: const Center(child: Text('Nie znaleziono treningu.')),
       );
     }
-    final board = state.boardById(workout.boardId);
-    final controller = ref.read(appControllerProvider.notifier);
+    final board = (ref.watch(boardsProvider).value ?? const []).byId(
+      workout.boardId,
+    );
+    final controller = ref.read(workoutsControllerProvider);
     final canStart = board != null && workout.isFullyConfigured;
     Future<void> configure() async {
       final target = workout.isSystem
-          ? await controller.copyWorkout(workout.id)
+          ? await controller.copy(workout.id)
           : workout;
       if (target != null && context.mounted) {
         context.push(AppRoutes.editWorkout(target.id));
@@ -45,7 +51,7 @@ class WorkoutDetailScreen extends ConsumerWidget {
           onPressed: !canStart
               ? configure
               : () async {
-                  await controller.selectWorkout(workout.id);
+                  await controller.select(workout.id);
                   if (context.mounted) {
                     context.push(AppRoutes.runWorkout(workout.id));
                   }
@@ -318,7 +324,7 @@ class WorkoutDetailScreen extends ConsumerWidget {
                     ),
                   );
                   if (confirmed != true || !context.mounted) return;
-                  await controller.deleteWorkout(workout.id);
+                  await controller.delete(workout.id);
                   if (!context.mounted) return;
                   if (context.canPop()) {
                     context.pop();

@@ -26,4 +26,7 @@ class WorkoutLimits {
   /// Backend limits for a whole plan definition.
   static const maxTotalSets = 100;
   static const maxNameLength = 160;
+
+  /// Backend limit for plan and exercise descriptions.
+  static const maxDescriptionLength = 2000;
 }

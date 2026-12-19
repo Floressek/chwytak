@@ -1,6 +1,6 @@
-from __future__ import annotations
-
 """Settings from environment variables (and optional .env); no config lives in code."""
+
+from __future__ import annotations
 
 import re
 from functools import lru_cache

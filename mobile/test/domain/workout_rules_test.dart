@@ -144,10 +144,10 @@ void main() {
   });
 
   test('plan names follow the server limit after trimming', () {
-    expect(isValidPlanName(' Repeaters '), isTrue);
-    expect(isValidPlanName('   '), isFalse);
-    expect(isValidPlanName('a' * WorkoutLimits.maxNameLength), isTrue);
-    expect(isValidPlanName('a' * (WorkoutLimits.maxNameLength + 1)), isFalse);
+    expect(isValidName(' Repeaters '), isTrue);
+    expect(isValidName('   '), isFalse);
+    expect(isValidName('a' * WorkoutLimits.maxNameLength), isTrue);
+    expect(isValidName('a' * (WorkoutLimits.maxNameLength + 1)), isFalse);
   });
 
   group('session resume', () {

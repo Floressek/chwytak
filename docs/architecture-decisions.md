@@ -208,9 +208,20 @@ czas i identyfikatory dostaje jako parametry. `lib/core/` zawiera wspólną infr
 importuje funkcji. Widgety nie korzystają bezpośrednio z bazy ani z klienta HTTP. Kierunek
 importów sprawdza `mobile/test/architecture_test.dart`.
 
+Interfejsy repozytoriów należą do `domain`, a ich implementacje na Drift i klasy dostępu do danych
+(DAO) do `data` danej funkcji. Tabele mają wyłącznie proste kolumny i leżą w `core/database`,
+więc baza nie zna modeli domenowych; repozytoria mapują wiersze na modele. `application`
+deklaruje providery repozytoriów bez implementacji, a `app/composition.dart` (jedyne miejsce,
+które zna jednocześnie bazę, klienta HTTP i funkcje) podpina implementacje i rejestruje handlery
+synchronizacji. Testy podmieniają te same providery.
+
 Stan aplikacji jest podzielony na providery Riverpod dla poszczególnych funkcji zamiast jednego
-globalnego stanu. Providery deklarujemy ręcznie, bez `riverpod_generator`. Modele i ich
-serializację JSON generują `freezed` i `json_serializable`.
+globalnego stanu. Providery deklarujemy ręcznie, bez `riverpod_generator`. Listy (tablice, plany,
+historia, ostatnia sesja, liczniki kolejki, preferencje) są strumieniami zapytań Drift, więc baza
+jest jedynym źródłem prawdy, a ekran odświeża się także po zapisie wykonanym przez synchronizację.
+Kontrolery funkcji tylko zapisują. Przed pierwszą klatką aplikacja zasila bazę wbudowanymi danymi
+i czeka na pierwsze wartości strumieni. Modele i ich serializację JSON generują `freezed`
+i `json_serializable`.
 
 Lokalna baza Drift jest pamięcią podręczną i kolejką zmian offline. Do pierwszego publicznego
 wydania aplikacji zmiana schematu może odtworzyć bazę od zera zamiast migrować dane. Kolejka
@@ -220,8 +231,21 @@ i sesje mają osobne kolumny dla pól, po których aplikacja filtruje, sortuje l
 treść planu i geometria tablicy pozostają dokumentem JSON. Lokalny schemat nie wpływa na bazę
 backendu, a kontraktem między nimi jest wyłącznie REST API.
 
-Wylogowanie unieważnia refresh token na backendzie, usuwa go z bezpiecznego magazynu i w jednej
-transakcji czyści dane użytkownika: prywatne plany, historię, sesje, szkice, kolejkę, ulubione
+Operacja w kolejce ma status `pending`, `conflict` albo `failed`. Synchronizacja wysyła operacje
+w kolejności zapisu, a błąd klasyfikuje według przyczyny. Brak sieci, przekroczenie czasu, 401,
+429 i 5xx przerywają przebieg i zostawiają operację do ponowienia. 409 oznacza konflikt, który
+rozstrzyga użytkownik. Pozostałe odpowiedzi 4xx i uszkodzony wpis kolejki oznaczają operację jako
+`failed`, bez blokowania innych encji; użytkownik może ją ponowić albo zachować zmianę tylko
+lokalnie. Kolejne operacje tej samej encji, a także wpisy historii planu, który jeszcze nie trafił
+na serwer, czekają, żeby zachować kolejność. Wpis historii wysyła wykonaną wersję planu.
+
+Aplikacja przechowuje tylko refresh token, w bezpiecznym magazynie platformy. Token dostępu
+pobiera przy pierwszym żądaniu, a równoległe żądania z odpowiedzią 401 współdzielą jedno
+odświeżenie, bo backend zużywa refresh token przy pierwszym użyciu. Start bez sieci nie wylogowuje;
+sesję kończy dopiero odrzucenie refresh tokenu przez backend (401 lub 422).
+
+Wylogowanie unieważnia refresh token na backendzie, jeśli jest połączenie, zawsze usuwa go
+z bezpiecznego magazynu i w jednej transakcji czyści dane użytkownika: prywatne plany, historię, sesje, szkice, kolejkę, ulubione
 i ostatnio wybrany plan. Zostają ustawienia urządzenia (motyw, dźwięk, wybrana tablica) oraz
 publiczny cache tablic i planów wspólnych. Gdy kolejka zawiera niewysłane zmiany, aplikacja przed
 wylogowaniem pyta, czy je zsynchronizować, porzucić, czy anulować wylogowanie. Plany utworzone

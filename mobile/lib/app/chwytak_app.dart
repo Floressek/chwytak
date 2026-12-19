@@ -2,17 +2,18 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/config/app_assets.dart';
+import '../core/sync/sync_providers.dart';
 import '../core/theme/app_colors.dart';
 import '../core/theme/app_theme.dart';
+import '../features/profile/application/theme_controller.dart';
 import 'app_router.dart';
-import 'providers.dart';
 
 class ChwytakApp extends ConsumerWidget {
   const ChwytakApp({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final appState = ref.watch(appControllerProvider);
+    // Keeps the outbox listening for connectivity while the app runs.
     ref.watch(syncCoordinatorProvider);
     final router = ref.watch(routerProvider);
     return MaterialApp.router(
@@ -21,7 +22,7 @@ class ChwytakApp extends ConsumerWidget {
       debugShowCheckedModeBanner: false,
       theme: AppTheme.light(),
       darkTheme: AppTheme.dark(),
-      themeMode: appState.themeMode,
+      themeMode: ref.watch(themeModeProvider),
       routerConfig: router,
       locale: const Locale('pl', 'PL'),
       supportedLocales: const [Locale('pl', 'PL'), Locale('en', 'US')],

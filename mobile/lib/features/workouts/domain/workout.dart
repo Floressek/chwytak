@@ -8,6 +8,15 @@ part 'workout.g.dart';
 
 enum WorkoutLevel { beginner, intermediate, advanced }
 
+/// Grip techniques the app offers, by the key a plan stores.
+const gripTechniqueKeys = [
+  'open_hand',
+  'half_crimp',
+  'full_crimp',
+  'three_finger_drag',
+  'two_finger_pocket',
+];
+
 /// Exercise of a plan as the editor builds it: `sets` x `reps` hangs, with
 /// optional per-set holds, technique and load. Set numbers are one-based.
 @freezed
@@ -87,7 +96,9 @@ abstract class WorkoutTemplate with _$WorkoutTemplate {
     required String name,
     required String subtitle,
     required String description,
-    required WorkoutLevel level,
+
+    /// Null when the author has not rated the plan.
+    WorkoutLevel? level,
     required String goal,
     required String boardId,
     required List<WorkoutExercise> exercises,

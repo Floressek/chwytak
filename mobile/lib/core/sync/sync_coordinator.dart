@@ -1,245 +1,153 @@
 import 'dart:async';
-import 'dart:convert';
 
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:dio/dio.dart';
 
-import '../../features/workouts/data/workout_api_mapper.dart';
-import '../../features/workouts/domain/workout.dart';
-import '../database/app_database.dart';
 import '../network/mobile_api_client.dart';
+import 'outbox_dao.dart';
+import 'sync_operation.dart';
 
-abstract interface class SyncTransport {
-  bool get isConfigured;
-  Future<Set<String>> pushPending(List<SyncOperationRow> operations);
+/// What to do with an operation whose push threw.
+enum SyncErrorKind {
+  /// The server holds a newer version; the user decides.
+  conflict,
+
+  /// Offline, timed out, signed out or a server error: retry later.
+  transient,
+
+  /// The API rejected the data or the row is corrupt; retrying cannot help.
+  permanent,
 }
 
-/// Implements the existing FastAPI v1 contract. Only changed plans and
-/// completed-execution records are sent; media is played from its temporary R2 URL.
-class ApiSyncTransport implements SyncTransport {
-  const ApiSyncTransport({required this.api, required this.database});
-
-  final MobileApiClient api;
-  final AppDatabase database;
-
-  @override
-  bool get isConfigured => api.isAuthenticated;
-
-  @override
-  Future<Set<String>> pushPending(List<SyncOperationRow> operations) async {
-    final acknowledged = <String>{};
-    for (final operation in operations) {
-      final payload = jsonDecode(operation.payload) as Map<String, dynamic>;
-      try {
-        switch (operation.entityType) {
-          case 'workout_plan':
-            await _pushWorkoutPlan(operation, payload);
-            break;
-          case 'workout_execution':
-            await _pushExecution(operation, payload);
-            break;
-          default:
-            throw StateError(
-              'Nieobsługiwany typ operacji: ${operation.entityType}',
-            );
-        }
-        acknowledged.add(operation.id);
-      } on DioException catch (error) {
-        if (error.response?.statusCode == 409) {
-          await database.markSyncConflict(operation.id);
-          // Stop this batch at the conflict boundary. Later operations may
-          // depend on this plan version (for example a completion record).
-          break;
-        }
-        rethrow;
-      }
-    }
-    return acknowledged;
+SyncErrorKind classifySyncError(Object error) {
+  if (error is NotSignedIn || error is SessionExpired) {
+    return SyncErrorKind.transient;
   }
-
-  Future<void> _pushWorkoutPlan(
-    SyncOperationRow operation,
-    Map<String, dynamic> payload,
-  ) async {
-    final action = payload['operation'] as String? ?? 'UPSERT';
-    final localId = payload['entity_id'] as String;
-    final data = payload['data'] as Map<String, dynamic>? ?? const {};
-    if (action == 'DELETE') {
-      final serverId = data['server_id'] as String?;
-      if (serverId == null) return;
-      try {
-        await api.delete<void>('/workouts/$serverId');
-      } on DioException catch (error) {
-        if (error.response?.statusCode != 404) rethrow;
-      }
-      return;
+  if (error is DioException) {
+    final status = error.response?.statusCode;
+    if (status == null) return SyncErrorKind.transient;
+    if (status == 409) return SyncErrorKind.conflict;
+    if (status == 401 || status == 408 || status == 429 || status >= 500) {
+      return SyncErrorKind.transient;
     }
-
-    final local =
-        await database.getWorkout(localId) ??
-        WorkoutTemplate.fromJson(Map<String, Object?>.from(data));
-    // Use this operation's content snapshot, but merge in the newest server
-    // identity/version. This preserves order when several edits were made offline.
-    final snapshot = WorkoutTemplate.fromJson(Map<String, Object?>.from(data));
-    final outgoing = snapshot.copyWith(
-      serverId: local.serverId,
-      serverVersion: local.serverVersion,
-      activeServerVersion: local.activeServerVersion,
-      ownerId: local.ownerId,
-      hangboardVersion: local.hangboardVersion,
-    );
-    final definition = WorkoutApiMapper.toDefinition(outgoing);
-    final response = local.serverId == null
-        ? await api.post<Map<String, dynamic>>(
-            '/workouts',
-            data: definition,
-            headers: {'Idempotency-Key': operation.id},
-          )
-        : await api.post<Map<String, dynamic>>(
-            '/workouts/${local.serverId}/versions',
-            data: definition,
-            headers: {
-              'Idempotency-Key': operation.id,
-              if (local.activeServerVersion != null ||
-                  local.serverVersion != null)
-                'If-Match':
-                    '${local.activeServerVersion ?? local.serverVersion}',
-            },
-          );
-    final body = Map<String, dynamic>.from(response.data!);
-    final remote = WorkoutApiMapper.fromApi(body);
-    final updated = local.copyWith(
-      serverId: remote.serverId,
-      serverVersion: remote.serverVersion,
-      activeServerVersion: remote.activeServerVersion,
-      ownerId: remote.ownerId,
-      hangboardVersion: remote.hangboardVersion,
-      hasVideo: remote.hasVideo,
-      isSystem: remote.isSystem,
-    );
-    await database.saveWorkout(updated);
   }
-
-  Future<void> _pushExecution(
-    SyncOperationRow operation,
-    Map<String, dynamic> payload,
-  ) async {
-    final data = payload['data'] as Map<String, dynamic>;
-    final localId = data['workout_local_id'] as String;
-    final conflicts = await database.getConflictSyncOperations();
-    for (final conflict in conflicts) {
-      try {
-        final conflictPayload =
-            jsonDecode(conflict.payload) as Map<String, dynamic>;
-        if (conflictPayload['entity_type'] == 'workout_plan' &&
-            conflictPayload['entity_id'] == localId) {
-          throw StateError(
-            'Historia tego treningu czeka na rozstrzygnięcie konfliktu jego wersji.',
-          );
-        }
-      } on StateError {
-        rethrow;
-      } catch (_) {
-        // Ignore unrelated malformed entries; the original row stays queued.
-      }
-    }
-    final workout = await database.getWorkout(localId);
-    if (workout == null) {
-      throw StateError('Nie znaleziono lokalnego treningu dla wpisu historii.');
-    }
-    if (workout.serverId == null) {
-      throw StateError(
-        'Trening musi zostać zsynchronizowany przed wpisem historii.',
-      );
-    }
-    final response = await api.post<Map<String, dynamic>>(
-      '/executions',
-      data: {
-        'workout_id': workout.serverId,
-        'workout_version': workout.executionVersion,
-        'performed_at': data['performed_at'],
-      },
-      headers: {'Idempotency-Key': operation.id},
-    );
-    final execution = Map<String, dynamic>.from(response.data!);
-    await database.markExecutionSynced(
-      data['execution_local_id'] as String,
-      serverExecutionId: execution['id'] as String,
-      workoutVersion: workout.executionVersion,
-    );
-  }
+  return SyncErrorKind.permanent;
 }
 
+/// Short error label stored with an operation; never request or response data.
+String syncErrorLabel(Object error) => switch (error) {
+  DioException(response: Response(:final statusCode?)) => 'http_$statusCode',
+  DioException(:final type) => 'network_${type.name}',
+  _ => error.runtimeType.toString(),
+};
+
+/// Sends queued operations in order. One bad or rejected operation is set
+/// aside without blocking unrelated ones; later operations on the same
+/// entity, and operations that depend on it, wait so their order holds.
 class SyncCoordinator {
-  factory SyncCoordinator({
-    required AppDatabase database,
-    required Connectivity connectivity,
-    required SyncTransport transport,
-    Future<void> Function()? onQueueChanged,
-  }) => SyncCoordinator._(
-    database: database,
-    connectivity: connectivity,
-    transport: transport,
-    onQueueChanged: onQueueChanged,
-  );
+  SyncCoordinator({
+    required this._outbox,
+    required Iterable<SyncHandler> handlers,
+    required this._isSignedIn,
+    this._connectivity,
+  }) : _handlers = {
+         for (final handler in handlers) handler.entityType: handler,
+       };
 
-  SyncCoordinator._({
-    required this._database,
-    required this._connectivity,
-    required this._transport,
-    this.onQueueChanged,
-  });
-
-  final AppDatabase _database;
-  final Connectivity _connectivity;
-  final SyncTransport _transport;
-  final Future<void> Function()? onQueueChanged;
+  final OutboxDao _outbox;
+  final Map<String, SyncHandler> _handlers;
+  final bool Function() _isSignedIn;
+  final Connectivity? _connectivity;
   StreamSubscription<List<ConnectivityResult>>? _subscription;
-  bool _isSyncing = false;
+  Future<void>? _running;
+  bool _rerun = false;
   bool _disposed = false;
 
+  /// Synchronizes whenever the device comes online.
   Future<void> start() async {
-    _subscription ??= _connectivity.onConnectivityChanged.listen(
+    final connectivity = _connectivity;
+    if (connectivity == null) return;
+    _subscription ??= connectivity.onConnectivityChanged.listen(
       _onConnectivityChanged,
       onError: (Object _) {},
     );
     try {
-      await _onConnectivityChanged(await _connectivity.checkConnectivity());
+      await _onConnectivityChanged(await connectivity.checkConnectivity());
     } catch (_) {
       // A connectivity plugin failure must not block local-only use.
     }
   }
 
   Future<void> _onConnectivityChanged(List<ConnectivityResult> results) async {
-    final online = results.any((item) => item != ConnectivityResult.none);
-    if (online && _transport.isConfigured) await synchronizePendingChanges();
+    if (results.any((item) => item != ConnectivityResult.none)) {
+      await synchronizePendingChanges();
+    }
   }
 
-  Future<void> synchronizePendingChanges() async {
-    if (_disposed || _isSyncing || !_transport.isConfigured) return;
-    _isSyncing = true;
-    try {
-      while (!_disposed) {
-        final batch = await _database.getPendingSyncOperations(limit: 100);
-        if (batch.isEmpty) break;
+  /// Sends everything pending. A call during a run joins it and triggers one
+  /// more pass, so operations queued meanwhile are not left behind.
+  Future<void> synchronizePendingChanges() {
+    final running = _running;
+    if (running != null) {
+      _rerun = true;
+      return running;
+    }
+    return _running = _drain().whenComplete(() => _running = null);
+  }
+
+  /// Completes when no pass is running. Later passes do nothing while signed
+  /// out, so after signing out this marks the last write of the queue.
+  Future<void> idle() => _running ?? Future.value();
+
+  Future<void> _drain() async {
+    do {
+      _rerun = false;
+      await _pass();
+    } while (_rerun && !_disposed);
+  }
+
+  Future<void> _pass() async {
+    if (_disposed || !_isSignedIn()) return;
+    final blocked = await _outbox.blockedEntityKeys();
+    var createdAt = -1;
+    var id = '';
+    while (!_disposed) {
+      final rows = await _outbox.pendingAfter(createdAt: createdAt, id: id);
+      if (rows.isEmpty) return;
+      for (final row in rows) {
+        createdAt = row.createdAt;
+        id = row.id;
+        final key = syncEntityKey(row.entityType, row.entityId);
+        if (blocked.contains(key)) continue;
         try {
-          final allowedIds = batch.map((item) => item.id).toSet();
-          final acknowledged = (await _transport.pushPending(batch))
-              .intersection(allowedIds);
-          for (final id in acknowledged) {
-            await _database.acknowledgeSyncOperation(id);
+          final handler = _handlers[row.entityType];
+          if (handler == null) {
+            throw UnsupportedError('No sync handler for ${row.entityType}');
           }
-          if (acknowledged.isEmpty) break;
-        } catch (_) {
-          for (final operation in batch) {
-            await _database.registerSyncAttempt(operation.id);
+          final operation = SyncOperation.fromRow(row);
+          if (handler.dependencies(operation).any(blocked.contains)) {
+            blocked.add(key);
+            continue;
           }
-          break;
+          await handler.push(operation);
+          await _outbox.acknowledge(row.id);
+        } on SyncNotReady {
+          blocked.add(key);
+        } catch (error) {
+          switch (classifySyncError(error)) {
+            case SyncErrorKind.conflict:
+              await _outbox.markConflict(row.id);
+              blocked.add(key);
+            case SyncErrorKind.permanent:
+              await _outbox.markFailed(row.id, syncErrorLabel(error));
+              blocked.add(key);
+            case SyncErrorKind.transient:
+              // Later operations would most likely fail the same way.
+              await _outbox.registerAttempt(row.id, syncErrorLabel(error));
+              return;
+          }
         }
       }
-    } finally {
-      _isSyncing = false;
-      await onQueueChanged?.call();
     }
   }
 

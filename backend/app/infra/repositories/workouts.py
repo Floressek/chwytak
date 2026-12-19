@@ -211,9 +211,7 @@ class SqlWorkoutRepository(SqlMediaRepository):
         )
         return int(maximum or 0) + 1
 
-    async def find_workout_by_create_key(
-        self, key: str
-    ) -> tuple[Workout, str | None] | None:
+    async def find_workout_by_create_key(self, key: str) -> tuple[Workout, str | None] | None:
         """Find a previously committed first-version create operation."""
         row = await self._session.scalar(
             select(WorkoutRow).where(WorkoutRow.create_idempotency_key == key)
@@ -221,9 +219,7 @@ class SqlWorkoutRepository(SqlMediaRepository):
         if row is None:
             return None
         version = await self._session.scalar(
-            select(VersionRow).where(
-                VersionRow.workout_id == row.id, VersionRow.version == 1
-            )
+            select(VersionRow).where(VersionRow.workout_id == row.id, VersionRow.version == 1)
         )
         return None if version is None else (version.to_workout(row), row.create_payload_hash)
 
@@ -243,9 +239,7 @@ class SqlWorkoutRepository(SqlMediaRepository):
         identity, version = result
         return version.to_workout(identity), version.operation_payload_hash
 
-    async def find_execution_by_operation(
-        self, key: str
-    ) -> tuple[Execution, str | None] | None:
+    async def find_execution_by_operation(self, key: str) -> tuple[Execution, str | None] | None:
         """Find a previously committed history operation."""
         row = await self._session.scalar(
             select(ExecutionRow).where(ExecutionRow.operation_idempotency_key == key)

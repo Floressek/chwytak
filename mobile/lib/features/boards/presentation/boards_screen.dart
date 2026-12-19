@@ -2,8 +2,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../../app/providers.dart';
 import '../../../core/routing/app_routes.dart';
+import '../application/boards_providers.dart';
 import '../domain/board.dart';
 import '../widgets/board_map.dart';
 
@@ -12,7 +12,8 @@ class BoardsScreen extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final state = ref.watch(appControllerProvider);
+    final boards = ref.watch(boardsProvider).value ?? const [];
+    final selectedBoardId = ref.watch(selectedBoardIdProvider);
     return Scaffold(
       appBar: AppBar(title: const Text('Chwytotablice')),
       body: ListView(
@@ -23,12 +24,12 @@ class BoardsScreen extends ConsumerWidget {
             style: Theme.of(context).textTheme.bodyMedium,
           ),
           const SizedBox(height: 18),
-          ...state.boards.map(
+          ...boards.map(
             (board) => Padding(
               padding: const EdgeInsets.only(bottom: 14),
               child: _BoardCard(
                 board: board,
-                selected: state.selectedBoardId == board.id,
+                selected: selectedBoardId == board.id,
                 onTap: () => context.push(AppRoutes.board(board.id)),
               ),
             ),

@@ -48,7 +48,7 @@ class MobileAccessTokens:
                 options={"require": ["sub", "exp", "iss", "aud"], "verify_exp": False},
             )
             claims = _Claims.model_validate(payload)
-        except (jwt.PyJWTError, ValidationError):
+        except jwt.PyJWTError, ValidationError:
             raise InvalidCredentials from None
         if now.timestamp() >= claims.exp:
             raise InvalidCredentials

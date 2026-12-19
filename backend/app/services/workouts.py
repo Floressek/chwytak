@@ -54,13 +54,15 @@ class WorkoutRepository(Protocol):
     ) -> tuple[Workout, str | None] | None:
         """Return a previously created immutable version and its request hash."""
 
-    async def find_execution_by_operation(
-        self, key: str
-    ) -> tuple[Execution, str | None] | None:
+    async def find_execution_by_operation(self, key: str) -> tuple[Execution, str | None] | None:
         """Return a previously recorded execution and its request hash."""
 
     def add_workout(
-        self, workout: Workout, *, idempotency_key: str | None = None, payload_hash: str | None = None
+        self,
+        workout: Workout,
+        *,
+        idempotency_key: str | None = None,
+        payload_hash: str | None = None,
     ) -> None:
         """Stage a version, and the identity for version 1, without I/O."""
 
@@ -93,7 +95,11 @@ class WorkoutRepository(Protocol):
         """One execution regardless of owner; callers check access."""
 
     def add_execution(
-        self, execution: Execution, *, idempotency_key: str | None = None, payload_hash: str | None = None
+        self,
+        execution: Execution,
+        *,
+        idempotency_key: str | None = None,
+        payload_hash: str | None = None,
     ) -> None:
         """Stage an execution without I/O."""
 
@@ -152,10 +158,7 @@ class WorkoutService:
             existing = await self.repository.find_workout_by_create_key(idempotency_key)
             if existing is not None:
                 workout, stored_hash = existing
-                if (
-                    not workout.writable_in(scope)
-                    or stored_hash != payload_hash
-                ):
+                if not workout.writable_in(scope) or stored_hash != payload_hash:
                     raise Conflict
                 return workout
         await self._validate(definition)
@@ -218,8 +221,12 @@ class WorkoutService:
         if video is None:
             video_id = previous.video_id if keep_video else None
             workout = await self._stage_version(
-                workout_id, definition, previous.owner_id, video_id,
-                idempotency_key=idempotency_key, payload_hash=payload_hash,
+                workout_id,
+                definition,
+                previous.owner_id,
+                video_id,
+                idempotency_key=idempotency_key,
+                payload_hash=payload_hash,
             )
             await self.repository.commit()
         else:
@@ -231,8 +238,12 @@ class WorkoutService:
                 current = await self.workout(workout_id, scope, write=True)
                 staged.append(
                     await self._stage_version(
-                        workout_id, definition, current.owner_id, asset.id,
-                        idempotency_key=idempotency_key, payload_hash=payload_hash,
+                        workout_id,
+                        definition,
+                        current.owner_id,
+                        asset.id,
+                        idempotency_key=idempotency_key,
+                        payload_hash=payload_hash,
                     )
                 )
 

@@ -2,11 +2,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../../app/providers.dart';
 import '../../../core/routing/app_routes.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../core/widgets/training_ui.dart';
+import '../../boards/application/boards_providers.dart';
 import '../../boards/domain/board.dart';
+import '../../boards/domain/board_repository.dart';
+import '../application/workouts_providers.dart';
 import '../domain/workout.dart';
 import 'favorite_button.dart';
 import 'workout_labels.dart';
@@ -42,12 +44,14 @@ class _WorkoutListScreenState extends ConsumerState<WorkoutListScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final state = ref.watch(appControllerProvider);
+    final plans = ref.watch(workoutsProvider).value ?? const [];
+    final boards = ref.watch(boardsProvider).value ?? const [];
+    final selectedBoardId = ref.watch(selectedBoardIdProvider);
     final theme = Theme.of(context);
     final query = _query.text.trim().toLowerCase();
     final favorites = ref.watch(favoritePlansProvider);
     final moreFilters = _myBoard || _short;
-    final workouts = state.workouts.where((w) {
+    final workouts = plans.where((w) {
       final inGroup = switch (_filter) {
         _Group.all => true,
         _Group.ready => w.isSystem,
@@ -55,11 +59,11 @@ class _WorkoutListScreenState extends ConsumerState<WorkoutListScreen> {
         _Group.starred => favorites.value?.contains(w.id) ?? false,
       };
       if (!inGroup ||
-          (_myBoard && w.boardId != state.selectedBoardId) ||
+          (_myBoard && w.boardId != selectedBoardId) ||
           (_short && w.estimatedMinutes > 15)) {
         return false;
       }
-      final board = state.boardById(w.boardId);
+      final board = boards.byId(w.boardId);
       return [
         w.name,
         w.goal,
@@ -203,7 +207,7 @@ class _WorkoutListScreenState extends ConsumerState<WorkoutListScreen> {
                         onPressed: () => context.push(AppRoutes.newWorkout),
                         child: const Text('Utwórz plan'),
                       )
-                    else if (state.workouts.isNotEmpty)
+                    else if (plans.isNotEmpty)
                       OutlinedButton(
                         onPressed: () => setState(() {
                           _query.clear();
@@ -225,7 +229,7 @@ class _WorkoutListScreenState extends ConsumerState<WorkoutListScreen> {
                   padding: const EdgeInsets.only(bottom: 12),
                   child: _WorkoutTile(
                     workout: workout,
-                    board: state.boardById(workout.boardId),
+                    board: boards.byId(workout.boardId),
                   ),
                 ),
               ),

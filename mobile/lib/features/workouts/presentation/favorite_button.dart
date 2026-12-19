@@ -1,7 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../../app/providers.dart';
+import '../application/workouts_providers.dart';
 
 class FavoriteButton extends ConsumerWidget {
   const FavoriteButton({required this.workoutId, super.key});

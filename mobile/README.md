@@ -23,7 +23,7 @@ flutter test --coverage
 
 Repozytorium zawiera projekty `android/` i `ios/` oraz `pubspec.lock`. Po sklonowaniu pomiń skrypt `bootstrap_native.ps1`, który służy do tworzenia obu projektów od zera.
 
-`build_runner` generuje lokalnie kod Drift oraz modele `freezed` z serializacją JSON (`*.g.dart`, `*.freezed.dart`). Git ignoruje te pliki. Po zmianie tabel lub modeli ponownie uruchom `dart run build_runner build --delete-conflicting-outputs`.
+`build_runner` generuje lokalnie kod Drift oraz modele `freezed` z serializacją JSON (`*.g.dart`, `*.freezed.dart`). Git ignoruje te pliki. Po zmianie tabel lub modeli ponownie uruchom `dart run build_runner build`.
 
 ## Konfiguracja i uruchomienie
 
@@ -81,13 +81,16 @@ Typowe źródła błędu `Google Sign-In`: Web Client ID nie ustawiony albo inny
 - Plany, katalog tablic, zdjęcia oraz historia wykonań są dostępne lokalnie przez SQLite/Drift. W trakcie treningu lokalnie zapisywany jest też stan sesji (etap, seria, powtórzenie i deadline timera), aby dało się wznowić trening po przerwaniu aplikacji.
 - Ostatnio wybrany plan jest pamiętany lokalnie.
 - Do pierwszego wydania zmiana wersji schematu lokalnej bazy usuwa jej zawartość i tworzy tabele od nowa. Tablice i plany wbudowane wracają z katalogu aplikacji, a dane z serwera po zalogowaniu i synchronizacji.
-- Nowe/zmienione plany trafiają do tabeli `sync_operation_rows` jako operacje `UPSERT`; usunięcia są reprezentowane przez `DELETE`.
-- Ręcznie potwierdzone wykonanie trafia do lokalnej historii i kolejki `workout_execution`.
+- Nowe i zmienione prywatne plany trafiają do kolejki `sync_operations` jako operacje `upsert`, a usunięcia jako `delete`.
+- Ręcznie potwierdzone wykonanie trafia do lokalnej historii i kolejki jako `workout_execution`. Czeka, aż jego plan trafi na serwer, i zapisuje wykonaną wersję planu.
 - Zapis danych lokalnych i odpowiadającego wpisu kolejki Outbox jest atomowy w jednej transakcji SQLite.
-- `SyncCoordinator` obserwuje przywrócenie łączności i wysyła tylko oczekujące operacje. Ponowienia używają trwałego `Idempotency-Key`.
+- `SyncCoordinator` wysyła oczekujące operacje po każdej lokalnej zmianie i po przywróceniu łączności. Ponowienia używają trwałego `Idempotency-Key`.
+- Brak sieci i błędy serwera zostawiają operację do ponowienia. Zmiana odrzucona przez API (4xx) albo uszkodzony wpis kolejki trafia do „Odrzucone przez serwer” w profilu i nie blokuje pozostałych zmian. Można ją tam wysłać ponownie albo zachować tylko lokalnie.
 - W przypadku konfliktu wersji aplikacja zatrzymuje daną operację i pozwala użytkownikowi zachować lokalną wersję jako kolejną wersję albo przyjąć aktualną wersję serwerową.
+- Start aplikacji bez sieci nie wylogowuje; sesja kończy się dopiero, gdy backend odrzuci refresh token.
+- Wylogowanie usuwa z urządzenia dane konta: prywatne plany, historię, sesje, szkice, kolejkę, ulubione i ostatni plan. Zostają motyw, dźwięk, wybrana tablica oraz tablice i plany wspólne. Gdy w kolejce są niewysłane zmiany, aplikacja najpierw proponuje synchronizację.
 - Backend zwraca tylko opublikowane tablice; aplikacja cache'uje ich najnowszą geometrię i klasyfikację, zachowując zdjęcie lokalne jako awaryjny wariant offline. Klasyfikacja `UNKNOWN` nie jest automatycznie zgadywana.
-- Plik `backend/data/hangboards/catalog.draft.json` jest szkicem do panelu administratora, a nie automatycznym seedem bazy produkcyjnej. Przed synchronizacją planów administrator musi opublikować obie tablice. Beastmaker 2000 ma 16 chwytów z `type: null`; trzeba je sklasyfikować w panelu przed publikacją. Aplikacja nie wysyła planu odnoszącego się do nieopublikowanej wersji tablicy z powodzeniem — taka operacja pozostaje w kolejce do czasu publikacji i kolejnej synchronizacji.
+- Plik `backend/data/hangboards/catalog.draft.json` jest szkicem do panelu administratora, a nie automatycznym seedem bazy produkcyjnej. Przed synchronizacją planów administrator musi opublikować obie tablice. Beastmaker 2000 ma 16 chwytów z `type: null`; trzeba je sklasyfikować w panelu przed publikacją. Backend odrzuca plan odnoszący się do nieopublikowanej wersji tablicy (422), więc taka zmiana trafia do odrzuconych. Po publikacji tablicy można ją wysłać ponownie z profilu.
 
 ## Zmiana backendu wymagana przez synchronizację
 

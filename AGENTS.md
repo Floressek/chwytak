@@ -42,10 +42,16 @@ admin/panel/drafts/     pure draft validation; imports no Streamlit or httpx
 admin/panel/components/ custom Streamlit components next to their JS
 admin/tests/            no network: unit tests and Streamlit AppTest (shared data in ui.py)
 mobile/                 Flutter app and tests, native Android and iOS projects, pubspec.lock
+mobile/lib/core/        infrastructure (database tables, HTTP client, sync queue); imports no feature
+mobile/lib/features/    one folder per feature: domain/ (pure), data/ (Drift, API), application/
+                        (Riverpod providers), presentation/ (widgets)
+mobile/lib/app/         composition root: binds feature interfaces to implementations, router
 ```
 
 Dependencies point inward: `api -> services -> domain`. `infra` implements what the services need.
 `domain` imports nothing from the other layers.
+In the app, `presentation -> application -> domain`, `data` implements domain interfaces, and
+`mobile/test/architecture_test.dart` enforces the direction.
 
 ## Commands
 
