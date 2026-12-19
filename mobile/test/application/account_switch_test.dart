@@ -84,21 +84,27 @@ void main() {
   setUp(() {
     db = memoryDatabase();
     backend = FakeBackend();
-    for (final path in ['/hangboards', '/workouts', '/executions']) {
+    for (final path in ['/hangboards', '/executions']) {
       backend.on('GET $path', (_) => const FakeResponse(200, []));
     }
-    backend.on('POST /workouts', (request) {
-      final body = request.data as Map<String, Object?>;
-      return FakeResponse(201, {
-        ...body,
-        'id': 'srv-mine',
-        'version': 1,
-        'active_version': 1,
-        'owner_id': 'owner',
-        'created_at': '2026-12-19T10:00:00Z',
-        'has_video': false,
+    // The server lists what it stored, like the real one.
+    final stored = <Map<String, Object?>>[];
+    backend
+      ..on('GET /workouts', (_) => FakeResponse(200, stored))
+      ..on('POST /workouts', (request) {
+        final body = request.data as Map<String, Object?>;
+        final plan = {
+          ...body,
+          'id': 'srv-mine',
+          'version': 1,
+          'active_version': 1,
+          'owner_id': 'owner',
+          'created_at': '2026-12-19T10:00:00Z',
+          'has_video': false,
+        };
+        stored.add(plan);
+        return FakeResponse(201, plan);
       });
-    });
   });
 
   tearDown(() async {

@@ -2,6 +2,7 @@ import '../../../core/database/app_database.dart';
 import '../../../core/network/mobile_api_client.dart';
 import '../../../core/sync/outbox_dao.dart';
 import '../../../core/sync/sync_operation.dart';
+import '../../workouts/data/workout_plan_rows.dart';
 import '../../workouts/data/workout_plans_dao.dart';
 import '../domain/execution_repository.dart';
 import '../domain/workout_execution.dart';
@@ -42,7 +43,15 @@ class DriftExecutionRepository implements ExecutionRepository {
       type: SyncOperationType.upsert,
       payload: {
         'plan_id': execution.workoutLocalId,
-        'workout_version': execution.workoutVersion,
+        // Queued plan edits create the version that was performed; the
+        // upload reads it once they are sent.
+        'workout_version':
+            await _outbox.hasOpenOperations(
+              workoutPlanEntity,
+              execution.workoutLocalId,
+            )
+            ? null
+            : execution.workoutVersion,
         'performed_at': execution.performedAt.toUtc().toIso8601String(),
       },
     );

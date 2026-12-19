@@ -1,7 +1,7 @@
 """Workout versioning and ownership checks for definitions and execution history."""
 
 import logging
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime
 from typing import BinaryIO, Protocol
@@ -21,6 +21,7 @@ from app.services.errors import (
     Conflict,
     ForeignHold,
     FutureExecution,
+    MediaWriteRejected,
     NotFound,
     UnknownBoardVersion,
 )
@@ -119,6 +120,55 @@ class WorkoutService:
     media: MediaService
     clock: Callable[[], datetime]
 
+    async def _created_before(
+        self, idempotency_key: str, scope: Scope, payload_hash: str | None
+    ) -> Workout | None:
+        """The workout an earlier create with this key committed; Conflict for another payload."""
+        existing = await self.repository.find_workout_by_create_key(idempotency_key)
+        if existing is None:
+            return None
+        workout, stored_hash = existing
+        if not workout.writable_in(scope) or stored_hash != payload_hash:
+            raise Conflict
+        return workout
+
+    async def _versioned_before(
+        self, idempotency_key: str, scope: Scope, payload_hash: str | None
+    ) -> Workout | None:
+        """The version an earlier edit with this key committed; Conflict for another payload."""
+        existing = await self.repository.find_workout_version_by_operation(idempotency_key)
+        if existing is None:
+            return None
+        workout, stored_hash = existing
+        if not workout.writable_in(scope) or stored_hash != payload_hash:
+            raise Conflict
+        return workout
+
+    async def _recorded_before(
+        self, idempotency_key: str, user_id: UUID, payload_hash: str | None
+    ) -> Execution | None:
+        """The entry an earlier record with this key committed; Conflict for another payload."""
+        existing = await self.repository.find_execution_by_operation(idempotency_key)
+        if existing is None:
+            return None
+        execution, stored_hash = existing
+        if execution.user_id != user_id or stored_hash != payload_hash:
+            raise Conflict
+        return execution
+
+    async def _after_lost_race[T](
+        self, idempotency_key: str | None, replay: Callable[[str], Awaitable[T | None]]
+    ) -> T | None:
+        """After a rejected commit, the result a concurrent request with the same key stored.
+
+        Both requests passed the key lookup before either committed, so the unique key rejected
+        the second insert. None when the rejection had another cause; the caller re-raises it.
+        """
+        if idempotency_key is None:
+            return None
+        await self.repository.rollback()
+        return await replay(idempotency_key)
+
     async def _validate(self, definition: WorkoutDefinition) -> None:
         board = await self.catalog.board(definition.hangboard_id, definition.hangboard_version)
         if board is None:
@@ -155,12 +205,9 @@ class WorkoutService:
         An optional video is uploaded before the version is written; see MediaService.save.
         """
         if idempotency_key is not None:
-            existing = await self.repository.find_workout_by_create_key(idempotency_key)
-            if existing is not None:
-                workout, stored_hash = existing
-                if not workout.writable_in(scope) or stored_hash != payload_hash:
-                    raise Conflict
-                return workout
+            replay = await self._created_before(idempotency_key, scope, payload_hash)
+            if replay is not None:
+                return replay
         await self._validate(definition)
         workout = Workout(
             id=uuid4(),
@@ -174,7 +221,15 @@ class WorkoutService:
             self.repository.add_workout(
                 workout, idempotency_key=idempotency_key, payload_hash=payload_hash
             )
-            await self.repository.commit()
+            try:
+                await self.repository.commit()
+            except MediaWriteRejected:
+                replay = await self._after_lost_race(
+                    idempotency_key, lambda key: self._created_before(key, scope, payload_hash)
+                )
+                if replay is None:
+                    raise
+                return replay
         else:
             # End the validation read so no connection is held during the upload.
             await self.repository.rollback()
@@ -208,13 +263,17 @@ class WorkoutService:
         False. A new video is uploaded first; the identity is then locked again for the write.
         """
         if idempotency_key is not None:
-            existing = await self.repository.find_workout_version_by_operation(idempotency_key)
-            if existing is not None:
-                workout, stored_hash = existing
-                if not workout.writable_in(scope) or stored_hash != payload_hash:
-                    raise Conflict
-                return workout
+            replay = await self._versioned_before(idempotency_key, scope, payload_hash)
+            if replay is not None:
+                return replay
         previous = await self.workout(workout_id, scope, write=True)
+        if idempotency_key is not None:
+            # A request with this key may have committed while this one waited for the lock; its
+            # version is now active, so If-Match alone would report a conflict.
+            replay = await self._versioned_before(idempotency_key, scope, payload_hash)
+            if replay is not None:
+                await self.repository.rollback()
+                return replay
         if expected_version is not None and previous.active_version != expected_version:
             raise Conflict
         await self._validate(definition)
@@ -228,7 +287,15 @@ class WorkoutService:
                 idempotency_key=idempotency_key,
                 payload_hash=payload_hash,
             )
-            await self.repository.commit()
+            try:
+                await self.repository.commit()
+            except MediaWriteRejected:
+                replay = await self._after_lost_race(
+                    idempotency_key, lambda key: self._versioned_before(key, scope, payload_hash)
+                )
+                if replay is None:
+                    raise
+                return replay
         else:
             # Release the row lock and connection during the upload; attach locks again.
             await self.repository.rollback()
@@ -323,12 +390,9 @@ class WorkoutService:
     ) -> Execution:
         """Commit a history entry for a readable version, allowing small client clock drift."""
         if idempotency_key is not None:
-            existing = await self.repository.find_execution_by_operation(idempotency_key)
-            if existing is not None:
-                execution, stored_hash = existing
-                if execution.user_id != user_id or stored_hash != payload_hash:
-                    raise Conflict
-                return execution
+            replay = await self._recorded_before(idempotency_key, user_id, payload_hash)
+            if replay is not None:
+                return replay
         await self.workout(workout_id, user_id, version)
         now = self.clock()
         if not performed_in_past(performed_at, now):
@@ -344,7 +408,15 @@ class WorkoutService:
         self.repository.add_execution(
             execution, idempotency_key=idempotency_key, payload_hash=payload_hash
         )
-        await self.repository.commit()
+        try:
+            await self.repository.commit()
+        except MediaWriteRejected:
+            replay = await self._after_lost_race(
+                idempotency_key, lambda key: self._recorded_before(key, user_id, payload_hash)
+            )
+            if replay is None:
+                raise
+            return replay
         logger.info("Workout execution recorded execution_id=%s", execution.id)
         return execution
 

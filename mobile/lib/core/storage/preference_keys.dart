@@ -13,11 +13,22 @@ class PreferenceKeys {
   static const lastWorkoutId = 'last_workout_id';
   static const favoriteWorkouts = 'favorite_workouts';
   static const workoutEditorDraftPrefix = 'workout_editor_draft:';
+  static const bundledPlanCopyPrefix = 'bundled_plan_copy:';
 
   /// Unsaved editor state; a new plan uses the shared `new` slot.
   static String workoutEditorDraft(String? workoutId) =>
       '$workoutEditorDraftPrefix${workoutId ?? 'new'}';
 
-  /// Exact keys of account data; drafts are matched by their prefix.
+  /// The private copy that holds the history of a bundled plan.
+  static String bundledPlanCopy(String bundledPlanId) =>
+      '$bundledPlanCopyPrefix$bundledPlanId';
+
+  /// Exact keys of account data; keys with [userScopedPrefixes] are too.
+  static const userScopedPrefixes = [
+    workoutEditorDraftPrefix,
+    bundledPlanCopyPrefix,
+  ];
+
+  /// Exact keys of account data.
   static const userScoped = [accountId, lastWorkoutId, favoriteWorkouts];
 }

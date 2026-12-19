@@ -34,13 +34,33 @@ class ExecutionsDao extends DatabaseAccessor<AppDatabase>
   Future<void> insert(WorkoutExecutionsCompanion row) =>
       into(workoutExecutions).insert(row, mode: InsertMode.insertOrIgnore);
 
-  Future<void> markSynced(String id, String serverExecutionId) =>
-      (update(workoutExecutions)..where((row) => row.id.equals(id))).write(
-        WorkoutExecutionsCompanion(
-          serverExecutionId: Value(serverExecutionId),
-          isSynced: const Value(true),
-        ),
-      );
+  /// Marks [id] as stored under [serverExecutionId] with the version the
+  /// server recorded. A copy of the same execution that a refresh already
+  /// downloaded, e.g. after the upload's response was lost, gives way.
+  Future<void> markSynced(
+    String id,
+    String serverExecutionId, {
+    required int workoutVersion,
+  }) => transaction(() async {
+    await (delete(workoutExecutions)..where(
+          (row) =>
+              row.serverExecutionId.equals(serverExecutionId) &
+              row.id.equals(id).not(),
+        ))
+        .go();
+    await (update(workoutExecutions)..where((row) => row.id.equals(id))).write(
+      WorkoutExecutionsCompanion(
+        serverExecutionId: Value(serverExecutionId),
+        workoutVersion: Value(workoutVersion),
+        isSynced: const Value(true),
+      ),
+    );
+  });
+
+  /// Moves the history of one plan row to another.
+  Future<void> movePlan({required String from, required String to}) =>
+      (update(workoutExecutions)..where((row) => row.planId.equals(from)))
+          .write(WorkoutExecutionsCompanion(planId: Value(to)));
 
   Future<void> deleteForPlan(String planId) => (delete(
     workoutExecutions,

@@ -83,9 +83,9 @@ Typowe źródła błędu `Google Sign-In`: Web Client ID nie ustawiony albo inny
 - Ostatnio wybrany plan jest pamiętany lokalnie.
 - Do pierwszego wydania zmiana wersji schematu lokalnej bazy usuwa jej zawartość i tworzy tabele od nowa. Tablice i plany wbudowane wracają z katalogu aplikacji, a dane z serwera po zalogowaniu i synchronizacji.
 - Nowe i zmienione prywatne plany trafiają do kolejki `sync_operations` jako operacje `upsert`, a usunięcia jako `delete`.
-- Ręcznie potwierdzone wykonanie trafia do lokalnej historii i kolejki jako `workout_execution`. Czeka, aż jego plan trafi na serwer, i zapisuje wykonaną wersję planu.
+- Ręcznie potwierdzone wykonanie trafia do lokalnej historii i kolejki jako `workout_execution`. Czeka, aż jego plan trafi na serwer, i zapisuje wykonaną wersję planu. Wykonanie planu wbudowanego trafia do jednej prywatnej kopii tego planu, a nie do nowej kopii przy każdym treningu.
 - Zapis danych lokalnych i odpowiadającego wpisu kolejki Outbox jest atomowy w jednej transakcji SQLite.
-- `SyncCoordinator` wysyła oczekujące operacje po każdej lokalnej zmianie i po przywróceniu łączności. Ponowienia używają trwałego `Idempotency-Key`.
+- `SyncCoordinator` wysyła oczekujące operacje po każdej lokalnej zmianie i po przywróceniu łączności. Ponowienia używają trwałego `Idempotency-Key`. Pełna synchronizacja najpierw wysyła zmiany, potem pobiera dane; plany usunięte na serwerze znikają też z urządzenia.
 - Brak sieci i błędy serwera zostawiają operację do ponowienia. Zmiana odrzucona przez API (4xx) albo uszkodzony wpis kolejki trafia do „Odrzucone przez serwer” w profilu i nie blokuje pozostałych zmian. Można ją tam wysłać ponownie albo zachować tylko lokalnie.
 - W przypadku konfliktu wersji aplikacja zatrzymuje daną operację i pozwala użytkownikowi zachować lokalną wersję jako kolejną wersję albo przyjąć aktualną wersję serwerową.
 - Start aplikacji bez sieci nie wylogowuje; sesja kończy się dopiero, gdy backend odrzuci refresh token.

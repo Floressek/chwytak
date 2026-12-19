@@ -17,7 +17,7 @@ class SyncController extends Notifier<bool> {
   @override
   bool build() => false;
 
-  /// Refreshes boards, plans and history, then sends queued changes. Whatever
+  /// Sends queued changes, then refreshes boards, plans and history. Whatever
   /// succeeds is stored; afterwards a [PartialSyncFailure] names what failed.
   Future<void> synchronize() async {
     final api = ref.read(mobileApiClientProvider);
@@ -29,6 +29,13 @@ class SyncController extends Notifier<bool> {
     }
 
     try {
+      // Sending first lets a change whose response was lost claim its server
+      // row before a download could add that row as a second copy.
+      try {
+        await ref.read(syncCoordinatorProvider).synchronizePendingChanges();
+      } catch (error) {
+        collect('wysyłanie zmian', [error]);
+      }
       collect(
         'chwytotablice',
         await ref.read(boardRepositoryProvider).refreshFromApi(),
@@ -42,11 +49,6 @@ class SyncController extends Notifier<bool> {
         'historia',
         await ref.read(executionRepositoryProvider).refreshFromApi(),
       );
-      try {
-        await ref.read(syncCoordinatorProvider).synchronizePendingChanges();
-      } catch (error) {
-        collect('wysyłanie zmian', [error]);
-      }
     } finally {
       if (ref.mounted) state = false;
     }

@@ -31,6 +31,23 @@ LoadInput parseLoadKg(String text) {
   return (isValid: true, kg: value);
 }
 
+/// True when both plans train the same way: same board, warm-up and
+/// exercises, whatever their IDs, names or server state.
+bool sameTraining(WorkoutTemplate a, WorkoutTemplate b) {
+  if (a.boardId != b.boardId ||
+      a.warmupSeconds != b.warmupSeconds ||
+      a.exercises.length != b.exercises.length) {
+    return false;
+  }
+  for (var index = 0; index < a.exercises.length; index++) {
+    if (a.exercises[index].copyWith(id: '') !=
+        b.exercises[index].copyWith(id: '')) {
+      return false;
+    }
+  }
+  return true;
+}
+
 /// True when a plan or exercise name fits the server limit after trimming.
 bool isValidName(String name) {
   final trimmed = name.trim();

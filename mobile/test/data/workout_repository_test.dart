@@ -97,6 +97,40 @@ void main() {
     expect(shared.isSystem, isTrue);
   });
 
+  test('plans the server no longer lists leave the device', () async {
+    for (final plan in [
+      privatePlan('gone', serverId: 'srv-gone'),
+      privatePlan('kept', serverId: 'srv-kept'),
+      initialWorkouts.first,
+    ]) {
+      await db.into(db.workoutPlans).insert(encodePlan(plan));
+    }
+    // An edit still waiting to be sent keeps its plan.
+    await plans.save(privatePlan('edited', serverId: 'srv-edited'));
+    await DriftExecutionRepository(db, api).record(
+      WorkoutExecution(
+        id: 'run',
+        workoutLocalId: 'gone',
+        workoutVersion: 1,
+        performedAt: DateTime.utc(2026, 12, 19),
+      ),
+    );
+    backend.on(
+      'GET /workouts',
+      (_) => FakeResponse(200, [apiWorkout(id: 'srv-kept')]),
+    );
+
+    expect(await plans.refreshFromApi(), isEmpty);
+
+    expect(await plans.getById('gone'), isNull);
+    for (final id in ['kept', 'edited', initialWorkouts.first.id]) {
+      expect(await plans.getById(id), isNotNull, reason: id);
+    }
+    expect(await db.select(db.workoutExecutions).get(), isEmpty);
+    final queued = await db.select(db.syncOperations).get();
+    expect(queued.map((row) => row.entityId), ['edited']);
+  });
+
   test('a plan that fails to map does not stop the others', () async {
     backend.on(
       'GET /workouts',

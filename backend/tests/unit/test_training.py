@@ -395,6 +395,107 @@ async def test_edit_rejects_stale_if_match_version():
     repository.add_workout.assert_not_called()
 
 
+def _racing_service(**methods):
+    """A service whose commit fails because a request with the same key committed first."""
+    repository = Mock(
+        **{
+            "add_workout": Mock(),
+            "add_execution": Mock(),
+            "activate": AsyncMock(),
+            "next_version": AsyncMock(return_value=2),
+            "workout": AsyncMock(return_value=workout()),
+            "commit": AsyncMock(side_effect=MediaWriteRejected),
+            "rollback": AsyncMock(),
+            **methods,
+        }
+    )
+    service = _service_for_idempotency_tests(repository)
+    service.catalog = Mock(board=AsyncMock(return_value=BOARD))
+    return service, repository
+
+
+@pytest.mark.asyncio
+async def test_create_racing_the_same_key_returns_the_stored_workout():
+    stored = workout()
+    service, repository = _racing_service(
+        find_workout_by_create_key=AsyncMock(side_effect=[None, (stored, "a" * 64)])
+    )
+
+    result = await service.create(DEFINITION, USER, idempotency_key="race-1", payload_hash="a" * 64)
+
+    assert result is stored
+    repository.rollback.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_edit_racing_the_same_key_returns_the_stored_version():
+    stored = workout(version=2, active=2)
+    service, repository = _racing_service(
+        find_workout_version_by_operation=AsyncMock(side_effect=[None, (stored, "a" * 64)])
+    )
+
+    result = await service.edit(
+        stored.id, DEFINITION, USER, idempotency_key="race-2", payload_hash="a" * 64
+    )
+
+    assert result is stored
+    repository.rollback.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_edit_that_waited_for_the_lock_returns_the_version_its_key_stored():
+    # The first request committed version 2 while this one waited, so If-Match is stale now.
+    stored = workout(version=2, active=2)
+    service, repository = _racing_service(
+        find_workout_version_by_operation=AsyncMock(side_effect=[None, (stored, "a" * 64)]),
+        workout=AsyncMock(return_value=stored),
+    )
+
+    result = await service.edit(
+        stored.id,
+        DEFINITION,
+        USER,
+        expected_version=1,
+        idempotency_key="race-5",
+        payload_hash="a" * 64,
+    )
+
+    assert result is stored
+    repository.add_workout.assert_not_called()
+    repository.rollback.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_record_racing_the_same_key_returns_the_stored_entry():
+    stored = execution()
+    service, repository = _racing_service(
+        find_execution_by_operation=AsyncMock(side_effect=[None, (stored, "a" * 64)])
+    )
+
+    result = await service.record(
+        stored.workout_id,
+        stored.workout_version,
+        stored.performed_at,
+        USER,
+        idempotency_key="race-3",
+        payload_hash="a" * 64,
+    )
+
+    assert result is stored
+    repository.rollback.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_a_rejected_write_without_a_stored_twin_still_fails():
+    service, repository = _racing_service(find_workout_by_create_key=AsyncMock(return_value=None))
+
+    with pytest.raises(MediaWriteRejected):
+        await service.create(DEFINITION, USER, idempotency_key="race-4", payload_hash="a" * 64)
+    with pytest.raises(MediaWriteRejected):
+        await service.create(DEFINITION, USER)
+    repository.rollback.assert_awaited_once()
+
+
 @pytest.mark.asyncio
 async def test_execution_idempotency_returns_existing_history_entry():
     existing = execution()

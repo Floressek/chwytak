@@ -7,7 +7,9 @@ import '../../../core/storage/preference_keys.dart';
 import '../../../core/storage/preferences_store.dart';
 import '../../../core/sync/sync_providers.dart';
 import '../../workouts/application/workouts_providers.dart';
+import '../../workouts/domain/workout.dart';
 import '../../workouts/domain/workout_catalog.dart';
+import '../../workouts/domain/workout_rules.dart';
 import '../domain/execution_repository.dart';
 import '../domain/workout_execution.dart';
 
@@ -47,17 +49,8 @@ class HistoryController {
       var plan = await plans.getById(planId);
       if (plan == null || plan.exercises.isEmpty) return;
       if (plan.serverId == null) {
-        if (plan.isSystem) {
-          // History needs a server plan. A bundled plan has none, so the
-          // user gets a private copy instead of a changed bundled plan.
-          final name = plan.name;
-          plan = duplicateWorkout(
-            plan,
-            newId: const Uuid().v4,
-            now: DateTime.now(),
-          ).copyWith(name: name, subtitle: 'Mój trening');
-          await plans.save(plan);
-        } else if (!await plans.hasUnsyncedChanges(plan.id)) {
+        if (plan.isSystem) plan = await _privateCopyOf(plan);
+        if (plan.serverId == null && !await plans.hasUnsyncedChanges(plan.id)) {
           // A plan whose earlier upload was discarded must be queued again.
           await plans.save(plan);
         }
@@ -81,5 +74,25 @@ class HistoryController {
           .synchronizePendingChanges()
           .catchError((Object _) {}),
     );
+  }
+
+  /// History needs a server plan. A bundled plan has none, so its history
+  /// goes to a private copy, made once and reused while it still trains the
+  /// same way.
+  Future<WorkoutTemplate> _privateCopyOf(WorkoutTemplate bundled) async {
+    final plans = _ref.read(workoutRepositoryProvider);
+    final preferences = _ref.read(preferencesStoreProvider);
+    final key = PreferenceKeys.bundledPlanCopy(bundled.id);
+    final earlierId = await preferences.get(key);
+    final earlier = earlierId == null ? null : await plans.getById(earlierId);
+    if (earlier != null && sameTraining(earlier, bundled)) return earlier;
+    final copy = duplicateWorkout(
+      bundled,
+      newId: const Uuid().v4,
+      now: DateTime.now(),
+    ).copyWith(name: bundled.name, subtitle: 'Mój trening');
+    await plans.save(copy);
+    await preferences.set(key, copy.id);
+    return copy;
   }
 }

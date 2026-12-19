@@ -231,8 +231,9 @@ blokadę wygaszania ekranu i wibracje interfejs `TrainingEffects` z `domain`, wi
 da się testować bez widgetów. Szkic planu (`WorkoutDraft`) jest niemutowalnym modelem
 w `domain`. Liczby trzyma jako wpisany tekst, żeby niedokończone wpisy przetrwały do zapisu,
 a walidacja zwraca pierwszy problem (`DraftIssue`) zamiast komunikatu. Edytor zapisuje szkic
-chwilę po każdej zmianie i przy zamknięciu. Zapis planu usuwa szkic, a szkicu w nieznanym
-formacie aplikacja nie przywraca.
+chwilę po każdej zmianie i przy zamknięciu, ale tylko gdy użytkownik coś zmienił: szkic
+nieruszonego planu zasłoniłby jego nowsze wersje przy następnym otwarciu. Zapis planu usuwa
+szkic, a szkicu w nieznanym formacie aplikacja nie przywraca.
 
 Interfejs pokazuje błędy tylko przez `userMessage` z `core/errors`. Komunikat wynika z typu
 błędu i statusu HTTP i nigdy nie zawiera treści wyjątku ani odpowiedzi serwera, która może być
@@ -254,7 +255,20 @@ w kolejności zapisu, a błąd klasyfikuje według przyczyny. Brak sieci, przekr
 rozstrzyga użytkownik. Pozostałe odpowiedzi 4xx i uszkodzony wpis kolejki oznaczają operację jako
 `failed`, bez blokowania innych encji; użytkownik może ją ponowić albo zachować zmianę tylko
 lokalnie. Kolejne operacje tej samej encji, a także wpisy historii planu, który jeszcze nie trafił
-na serwer, czekają, żeby zachować kolejność. Wpis historii wysyła wykonaną wersję planu.
+na serwer, czekają, żeby zachować kolejność. Wpis historii wysyła wykonaną wersję planu. Jeśli
+plan miał w chwili treningu niewysłane zmiany, wersję ustala dopiero wysyłka, po tych zmianach.
+
+Pełna synchronizacja najpierw wysyła zmiany, a potem pobiera dane. Gdy odpowiedź na wysłaną
+zmianę zginęła, a pobieranie zdążyło dodać utworzony na serwerze plan lub wpis historii jako drugi
+wiersz, ponowienie z tym samym kluczem idempotencji przejmuje ten wiersz zamiast tworzyć
+duplikat. Plany, których serwer już nie zwraca (usunięte na innym urządzeniu albo przez
+administratora), znikają z urządzenia razem z historią, chyba że mają niewysłane zmiany.
+Historia planu wbudowanego trafia do jednej prywatnej kopii, używanej ponownie, dopóki trenuje
+się na niej tak samo jak na oryginale.
+
+Backend przyjmuje równoległe żądania z tym samym kluczem idempotencji. Gdy oba przejdą
+sprawdzenie klucza, unikalny klucz w bazie odrzuca drugi zapis. Usługa wycofuje wtedy transakcję
+i zwraca wynik zapisany przez pierwsze żądanie, tak jak przy zwykłym ponowieniu.
 
 Aplikacja przechowuje tylko refresh token, w bezpiecznym magazynie platformy. Token dostępu
 pobiera przy pierwszym żądaniu, a równoległe żądania z odpowiedzią 401 współdzielą jedno

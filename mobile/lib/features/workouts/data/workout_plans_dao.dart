@@ -22,6 +22,10 @@ class WorkoutPlansDao extends DatabaseAccessor<AppDatabase>
     workoutPlans,
   )..where((row) => row.serverId.equals(serverId))).getSingleOrNull();
 
+  /// Plans the server knows: private ones uploaded and shared ones downloaded.
+  Future<List<WorkoutPlanRow>> withServerId() =>
+      (select(workoutPlans)..where((row) => row.serverId.isNotNull())).get();
+
   Future<void> upsert(WorkoutPlansCompanion row) =>
       into(workoutPlans).insertOnConflictUpdate(row);
 

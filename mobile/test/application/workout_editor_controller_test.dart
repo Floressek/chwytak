@@ -89,6 +89,16 @@ void main() {
     expect((state().draft!.name, state().draft!.warmup), ('Szkic', '1'));
   });
 
+  test('leaving without a change stores no draft', () async {
+    final editor = await open('mine');
+    editor.setExpanded(0, expanded: true);
+
+    close();
+    await Future<void>.delayed(const Duration(milliseconds: 10));
+
+    expect(await storedDraft('mine'), isNull);
+  });
+
   test('a draft for a missing board keeps only holds that exist', () async {
     final known = ExerciseDraft.fromExercise(plan.exercises.first);
     final stored = known.copyWith(reps: '9').toggleHold('retired-hold');

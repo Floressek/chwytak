@@ -4,6 +4,7 @@ import '../../../core/database/app_database.dart';
 import '../../../core/network/mobile_api_client.dart';
 import '../../../core/sync/outbox_dao.dart';
 import '../../../core/sync/sync_operation.dart';
+import '../../history/data/executions_dao.dart';
 import '../domain/workout.dart';
 import 'workout_api_mapper.dart';
 import 'workout_plan_rows.dart';
@@ -14,11 +15,13 @@ import 'workout_plans_dao.dart';
 class WorkoutPlanSyncHandler implements SyncHandler {
   WorkoutPlanSyncHandler(this._db, this._api)
     : _plans = WorkoutPlansDao(_db),
+      _executions = ExecutionsDao(_db),
       _outbox = OutboxDao(_db);
 
   final AppDatabase _db;
   final MobileApiClient _api;
   final WorkoutPlansDao _plans;
+  final ExecutionsDao _executions;
   final OutboxDao _outbox;
 
   @override
@@ -35,8 +38,8 @@ class WorkoutPlanSyncHandler implements SyncHandler {
     }
     final row = await _plans.byId(operation.entityId);
     final local = row == null ? null : decodePlan(row);
-    // This edit's content with the newest server identity, so several
-    // offline edits become consecutive versions.
+    // This edit's content, board version included, with the newest server
+    // identity, so several offline edits become consecutive versions.
     final snapshot = WorkoutTemplate.fromJson(operation.payload);
     final base = local ?? snapshot;
     final outgoing = snapshot.copyWith(
@@ -44,7 +47,6 @@ class WorkoutPlanSyncHandler implements SyncHandler {
       serverVersion: base.serverVersion,
       activeServerVersion: base.activeServerVersion,
       ownerId: base.ownerId,
-      hangboardVersion: base.hangboardVersion,
     );
     final definition = WorkoutApiMapper.toDefinition(outgoing);
     final serverId = outgoing.serverId;
@@ -89,6 +91,13 @@ class WorkoutPlanSyncHandler implements SyncHandler {
         );
       }
       return;
+    }
+    // A refresh may already have downloaded what this request created, e.g.
+    // after its response was lost; that copy gives way to this plan.
+    final copy = await _plans.byServerId(remote.serverId!);
+    if (copy != null && copy.id != row.id) {
+      await _executions.movePlan(from: copy.id, to: row.id);
+      await _plans.deleteById(copy.id);
     }
     await _plans.upsert(
       encodePlan(

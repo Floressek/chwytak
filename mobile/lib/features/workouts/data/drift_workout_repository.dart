@@ -61,13 +61,7 @@ class DriftWorkoutRepository implements WorkoutRepository {
 
   @override
   Future<void> delete(WorkoutTemplate plan) => _db.transaction(() async {
-    // Older queued changes must not recreate the plan after its deletion.
-    await _outbox.removeForEntity(workoutPlanEntity, plan.id);
-    for (final executionId in await _executions.idsForPlan(plan.id)) {
-      await _outbox.removeForEntity(workoutExecutionEntity, executionId);
-    }
-    await _executions.deleteForPlan(plan.id);
-    await _plans.deleteById(plan.id);
+    await _removeLocally(plan.id);
     if (plan.serverId case final serverId?) {
       await _outbox.enqueue(
         id: _newId(),
@@ -78,6 +72,17 @@ class DriftWorkoutRepository implements WorkoutRepository {
       );
     }
   });
+
+  /// Removes the plan, its history and everything queued for them. Older
+  /// queued changes must not recreate a deleted plan.
+  Future<void> _removeLocally(String planId) async {
+    await _outbox.removeForEntity(workoutPlanEntity, planId);
+    for (final executionId in await _executions.idsForPlan(planId)) {
+      await _outbox.removeForEntity(workoutExecutionEntity, executionId);
+    }
+    await _executions.deleteForPlan(planId);
+    await _plans.deleteById(planId);
+  }
 
   @override
   Future<bool> hasUnsyncedChanges(String planId) =>
@@ -99,8 +104,26 @@ class DriftWorkoutRepository implements WorkoutRepository {
         errors.add(error);
       }
     }
+    try {
+      await _dropRemoved({for (final item in items) item['id'] as String});
+    } catch (error) {
+      errors.add(error);
+    }
     return errors;
   }
+
+  /// Removes plans the server no longer lists, e.g. deleted on another device
+  /// or by an administrator, with their history. Plans with changes still
+  /// waiting to be sent stay, so the user sees why they fail.
+  Future<void> _dropRemoved(Set<String> listed) => _db.transaction(() async {
+    for (final row in await _plans.withServerId()) {
+      if (listed.contains(row.serverId) ||
+          await _outbox.hasOpenOperations(workoutPlanEntity, row.id)) {
+        continue;
+      }
+      await _removeLocally(row.id);
+    }
+  });
 
   /// Stores a downloaded plan under its local ID, unless the plan has local
   /// changes that have not reached the server.

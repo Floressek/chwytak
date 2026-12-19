@@ -34,9 +34,10 @@ class PreferencesStore {
   /// Runs inside the caller's transaction when there is one.
   Future<void> deleteUserScoped() =>
       (_db.delete(_db.preferences)..where(
-            (row) =>
-                row.key.isIn(PreferenceKeys.userScoped) |
-                row.key.like('${PreferenceKeys.workoutEditorDraftPrefix}%'),
+            (row) => PreferenceKeys.userScopedPrefixes.fold(
+              row.key.isIn(PreferenceKeys.userScoped),
+              (matches, prefix) => matches | row.key.like('$prefix%'),
+            ),
           ))
           .go();
 }

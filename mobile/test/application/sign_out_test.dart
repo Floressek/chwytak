@@ -51,6 +51,7 @@ void main() {
       (PreferenceKeys.favoriteWorkouts, '["mine"]'),
       (PreferenceKeys.workoutEditorDraft(null), '{}'),
       (PreferenceKeys.workoutEditorDraft('mine'), '{}'),
+      (PreferenceKeys.bundledPlanCopy(initialWorkouts.first.id), 'mine'),
     ]) {
       await preferences.set(key, value);
     }

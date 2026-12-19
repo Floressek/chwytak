@@ -70,6 +70,10 @@ class WorkoutEditorController extends Notifier<EditorState> {
   late DateTime Function() _now;
   WorkoutDraft? _latest;
   Timer? _autosave;
+
+  /// Only a changed plan becomes a draft: a draft of an untouched plan would
+  /// hide newer versions of it the next time the editor opens.
+  bool _edited = false;
   bool _saved = false;
 
   String get _draftKey => PreferenceKeys.workoutEditorDraft(_workoutId);
@@ -187,6 +191,7 @@ class WorkoutEditorController extends Notifier<EditorState> {
     final draft = state.draft;
     if (draft == null) return;
     _emit(state.copyWith(draft: change(draft)));
+    _edited = true;
     _autosave?.cancel();
     _autosave = Timer(_autosaveDelay, _storeDraft);
   }
@@ -316,12 +321,12 @@ class WorkoutEditorController extends Notifier<EditorState> {
     );
   }
 
-  /// Stores the draft now unless the plan was saved. The screen calls this
-  /// when it closes; disposing the controller does too.
+  /// Stores the draft now if the user changed something and did not save.
+  /// The screen calls this when it closes; disposing the controller does too.
   void leave() {
     _autosave?.cancel();
     _autosave = null;
-    if (!_saved) _storeDraft();
+    if (_edited && !_saved) _storeDraft();
   }
 
   void _storeDraft() {

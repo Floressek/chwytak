@@ -36,16 +36,26 @@ class ExecutionSyncHandler implements SyncHandler {
       throw const SyncNotReady('The plan has not reached the server yet.');
     }
     // The version performed, not the plan's current one: history is pinned.
+    // Without one, the plan had edits queued when the workout ended; they
+    // are sent before this entry, so the plan's version now is the one
+    // performed.
+    final version =
+        operation.payload['workout_version'] as int? ??
+        decodePlan(plan).executionVersion;
     final response = await _api.post<Map<String, dynamic>>(
       '/executions',
       data: {
         'workout_id': serverPlanId,
-        'workout_version': operation.payload['workout_version'],
+        'workout_version': version,
         'performed_at': operation.payload['performed_at'],
       },
       headers: {'Idempotency-Key': operation.id},
     );
     final body = _api.asJson(response.data);
-    await _executions.markSynced(operation.entityId, body['id'] as String);
+    await _executions.markSynced(
+      operation.entityId,
+      body['id'] as String,
+      workoutVersion: body['workout_version'] as int? ?? version,
+    );
   }
 }

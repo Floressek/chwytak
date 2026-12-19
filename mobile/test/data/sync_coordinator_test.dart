@@ -5,10 +5,12 @@ import 'package:chwytak/core/network/mobile_api_client.dart';
 import 'package:chwytak/core/sync/outbox_dao.dart';
 import 'package:chwytak/core/sync/sync_coordinator.dart';
 import 'package:chwytak/core/sync/sync_operation.dart';
+import 'package:chwytak/features/boards/domain/board_catalog.dart';
 import 'package:chwytak/features/history/data/drift_execution_repository.dart';
 import 'package:chwytak/features/history/data/execution_sync_handler.dart';
 import 'package:chwytak/features/history/domain/workout_execution.dart';
 import 'package:chwytak/features/workouts/data/drift_workout_repository.dart';
+import 'package:chwytak/features/workouts/data/workout_plan_rows.dart';
 import 'package:chwytak/features/workouts/data/workout_plan_sync_handler.dart';
 import 'package:chwytak/features/workouts/domain/workout.dart';
 import 'package:chwytak/features/workouts/domain/workout_catalog.dart';
@@ -272,6 +274,152 @@ void main() {
     expect(rows.map((row) => row.id), [
       for (var index = 0; index < 50; index++) 'op-${49 - index}',
     ]);
+  });
+
+  group('a change whose response was lost', () {
+    final performed = DateTime.utc(2026, 12, 19, 9);
+
+    Map<String, Object?> serverExecution(String id, {int version = 1}) => {
+      'id': id,
+      'workout_id': 'srv-a',
+      'workout_version': version,
+      'performed_at': performed.toIso8601String(),
+    };
+
+    test('a created plan claims the copy a download added', () async {
+      var attempts = 0;
+      backend
+        ..on('POST /workouts', (request) {
+          // The server stores it, but the first answer never arrives.
+          if (++attempts == 1) throw offline(request);
+          return created(request, 'srv-a');
+        })
+        ..on(
+          'GET /workouts',
+          (_) => FakeResponse(200, [apiWorkout(id: 'srv-a', name: 'Plan a')]),
+        )
+        ..on(
+          'GET /executions',
+          (_) => FakeResponse(200, [serverExecution('exe-1')]),
+        );
+      await plans.save(privatePlan('a'));
+
+      await sync.synchronizePendingChanges();
+      expect(await plans.refreshFromApi(), isEmpty);
+      expect(await executions.refreshFromApi(), isEmpty);
+      await sync.synchronizePendingChanges();
+
+      expect(await plans.getById('srv-a'), isNull);
+      expect((await plans.getById('a'))?.serverId, 'srv-a');
+      final history = await db.select(db.workoutExecutions).get();
+      expect(history.map((row) => (row.id, row.planId)), [
+        ('server-exe-1', 'a'),
+      ]);
+      expect(await queue(), isEmpty);
+    });
+
+    test('a recorded workout claims the copy a download added', () async {
+      await db
+          .into(db.workoutPlans)
+          .insert(encodePlan(privatePlan('a', serverId: 'srv-a')));
+      var attempts = 0;
+      backend
+        ..on('POST /executions', (request) {
+          if (++attempts == 1) throw offline(request);
+          return FakeResponse(201, serverExecution('exe-1'));
+        })
+        ..on(
+          'GET /executions',
+          (_) => FakeResponse(200, [serverExecution('exe-1')]),
+        );
+      await executions.record(
+        WorkoutExecution(
+          id: 'e1',
+          workoutLocalId: 'a',
+          workoutVersion: 1,
+          performedAt: performed,
+        ),
+      );
+
+      await sync.synchronizePendingChanges();
+      expect(await executions.refreshFromApi(), isEmpty);
+      await sync.synchronizePendingChanges();
+
+      final history = await db.select(db.workoutExecutions).get();
+      expect(history.map((row) => (row.id, row.serverExecutionId)), [
+        ('e1', 'exe-1'),
+      ]);
+      expect(await queue(), isEmpty);
+    });
+  });
+
+  test(
+    'a workout done after queued edits gets the version they create',
+    () async {
+      await db
+          .into(db.workoutPlans)
+          .insert(
+            encodePlan(
+              privatePlan(
+                'a',
+                serverId: 'srv-a',
+              ).copyWith(serverVersion: 3, activeServerVersion: 3),
+            ),
+          );
+      Object? sentVersion;
+      backend
+        ..on(
+          'POST /workouts/srv-a/versions',
+          (request) => created(request, 'srv-a', version: 4),
+        )
+        ..on('POST /executions', (request) {
+          sentVersion = (request.data as Map)['workout_version'];
+          return FakeResponse(201, {
+            'id': 'exe-1',
+            'workout_id': 'srv-a',
+            'workout_version': sentVersion,
+            'performed_at': '2026-12-19T09:00:00Z',
+          });
+        });
+      final edited = (await plans.getById('a'))!.copyWith(name: 'Edited');
+      await plans.save(edited);
+      await executions.record(
+        WorkoutExecution(
+          id: 'e1',
+          workoutLocalId: 'a',
+          workoutVersion: edited.executionVersion,
+          performedAt: DateTime.utc(2026, 12, 19, 9),
+        ),
+      );
+
+      await sync.synchronizePendingChanges();
+
+      expect(sentVersion, 4);
+      expect((await executions.getById('e1'))?.workoutVersion, 4);
+    },
+  );
+
+  test('each queued edit is sent with its own board version', () async {
+    await db
+        .into(db.workoutPlans)
+        .insert(encodePlan(privatePlan('a', serverId: 'srv-a')));
+    final sent = <(Object?, Object?)>[];
+    var version = 1;
+    backend.on('POST /workouts/srv-a/versions', (request) {
+      final body = request.data as Map;
+      sent.add((body['hangboard_id'], body['hangboard_version']));
+      return created(request, 'srv-a', version: ++version);
+    });
+    final first = (await plans.getById('a'))!
+        .copyWith(boardId: initialBoards.first.id, hangboardVersion: 1);
+    await plans.save(first);
+    await plans.save(
+      first.copyWith(boardId: initialBoards.last.id, hangboardVersion: 3),
+    );
+
+    await sync.synchronizePendingChanges();
+
+    expect(sent, [(initialBoards.first.id, 1), (initialBoards.last.id, 3)]);
   });
 
   test('an operation no handler knows is set aside', () async {
