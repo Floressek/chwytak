@@ -262,22 +262,6 @@ class AppDatabase extends _$AppDatabase {
     );
   }
 
-  /// Persists the local session snapshot and its outbox operation atomically.
-  Future<void> saveSessionAndEnqueueSync({
-    required WorkoutSession session,
-    required String operationId,
-    required Map<String, Object?> payload,
-  }) async {
-    await transaction(() async {
-      await saveSession(session);
-      await _insertSyncOperation(
-        id: operationId,
-        entityType: 'workout_session',
-        payload: payload,
-      );
-    });
-  }
-
   Future<List<WorkoutExecution>> getExecutions() async {
     final rows = await (select(
       workoutExecutionRows,
@@ -372,12 +356,6 @@ class AppDatabase extends _$AppDatabase {
     final sessions = await getSessions();
     return sessions.isEmpty ? null : sessions.first;
   }
-
-  Future<void> enqueueSync({
-    required String id,
-    required String entityType,
-    required Map<String, Object?> payload,
-  }) => _insertSyncOperation(id: id, entityType: entityType, payload: payload);
 
   Future<void> _insertSyncOperation({
     required String id,

@@ -177,6 +177,34 @@ Testy UI korzystają ze Streamlit AppTest i podstawionego HTTP, bez sieci. Testy
 używają osobnej bazy PostgreSQL i lokalnych adapterów OIDC/R2, dostępnych tylko z loopback;
 adaptery znajdują się w kodzie testów i nie trafiają do obrazów uruchomieniowych.
 
+### Aplikacja mobilna
+
+Aplikacja Flutter jest podzielona według funkcji (`lib/features/<nazwa>/`), a każda funkcja ma
+warstwy `domain`, `data`, `application` i `presentation`. Zależności wskazują do środka:
+`presentation -> application -> domain`, a `data` implementuje repozytoria, których potrzebuje
+`application`. `domain` nie importuje Fluttera, Riverpoda, Drift ani Dio i nie odczytuje zegara;
+czas i identyfikatory dostaje jako parametry. `lib/core/` zawiera wspólną infrastrukturę
+(konfigurację, klienta HTTP, bazę, silnik kolejki synchronizacji, motyw i wspólne widgety) i nie
+importuje funkcji. Widgety nie korzystają bezpośrednio z bazy ani z klienta HTTP. Kierunek
+importów sprawdza `mobile/test/architecture_test.dart`.
+
+Stan aplikacji jest podzielony na providery Riverpod dla poszczególnych funkcji zamiast jednego
+globalnego stanu. Providery deklarujemy ręcznie, bez `riverpod_generator`. Modele i ich
+serializację JSON generują `freezed` i `json_serializable`.
+
+Lokalna baza Drift jest pamięcią podręczną i kolejką zmian offline. Do pierwszego publicznego
+wydania aplikacji zmiana schematu może odtworzyć bazę od zera zamiast migrować dane. Kolejka
+synchronizacji przechowuje typ encji, jej identyfikator, operację i status w osobnych,
+indeksowanych kolumnach; JSON w `payload` zawiera tylko dane wysyłane do API. Wydzielenie kolumn
+filtrujących w pozostałych tabelach (plany, historia, sesje) jest do potwierdzenia.
+
+Wylogowanie unieważnia refresh token na backendzie, usuwa go z bezpiecznego magazynu i w jednej
+transakcji czyści dane użytkownika: prywatne plany, historię, sesje, szkice, kolejkę, ulubione
+i ostatnio wybrany plan. Zostają ustawienia urządzenia (motyw, dźwięk, wybrana tablica) oraz
+publiczny cache tablic i planów wspólnych. Gdy kolejka zawiera niewysłane zmiany, aplikacja przed
+wylogowaniem pyta, czy je zsynchronizować, porzucić, czy anulować wylogowanie. Plany utworzone
+lokalnie przed pierwszym logowaniem trafiają na konto, na które użytkownik się zaloguje.
+
 ### Uruchamianie lokalne i Railway
 
 Dla POC używamy przepływu `feature -> PR do main`, bez osobnej gałęzi `dev`. CI uruchamia się

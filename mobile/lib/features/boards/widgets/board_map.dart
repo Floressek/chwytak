@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart' show setEquals;
 import 'package:material_ui/material_ui.dart';
 
+import '../../../core/theme/app_colors.dart';
 import '../../workouts/domain/models.dart';
 
 /// Renders the latest published backend photo (when online) or the bundled
@@ -215,8 +216,9 @@ class _HoldOverlayPainter extends CustomPainter {
         canvas.drawPath(
           path,
           Paint()
-            ..color = const Color(0xFFC1FA51)
-                .withValues(alpha: .65 + .3 * (1 - emphasis)),
+            ..color = AppColors.accent.withValues(
+              alpha: .65 + .3 * (1 - emphasis),
+            ),
         );
       }
       canvas.drawPath(
@@ -225,14 +227,14 @@ class _HoldOverlayPainter extends CustomPainter {
           ..style = PaintingStyle.stroke
           ..strokeWidth = selected ? 3 : 1.5
           ..color = selected
-              ? const Color(0xFF17310D)
-              : const Color(0xAA30220E),
+              ? AppColors.selectedHoldOutline
+              : AppColors.holdOutline,
       );
       if (selected) {
         canvas.drawCircle(
           bounds.topRight + const Offset(-5, 5),
           5 + 3 * (1 - emphasis),
-          Paint()..color = const Color(0xFF17310D),
+          Paint()..color = AppColors.selectedHoldOutline,
         );
       }
     }

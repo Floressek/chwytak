@@ -3,10 +3,12 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../app/providers.dart';
+import '../../../core/routing/app_routes.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../core/widgets/training_ui.dart';
 import '../domain/models.dart';
 import 'favorite_button.dart';
+import 'workout_labels.dart';
 
 enum _Group {
   all('Wszystkie'),
@@ -86,7 +88,7 @@ class _WorkoutListScreenState extends ConsumerState<WorkoutListScreen> {
         title: const Text('Treningi'),
         actions: [
           TextButton.icon(
-            onPressed: () => context.push('/workouts/new'),
+            onPressed: () => context.push(AppRoutes.newWorkout),
             icon: const Icon(Icons.add_rounded),
             label: const Text('Nowy plan'),
           ),
@@ -197,7 +199,7 @@ class _WorkoutListScreenState extends ConsumerState<WorkoutListScreen> {
                     const SizedBox(height: 12),
                     if (_filter == _Group.mine && emptyGroup)
                       FilledButton(
-                        onPressed: () => context.push('/workouts/new'),
+                        onPressed: () => context.push(AppRoutes.newWorkout),
                         child: const Text('Utwórz plan'),
                       )
                     else if (state.workouts.isNotEmpty)
@@ -245,7 +247,7 @@ class _WorkoutTile extends StatelessWidget {
     return Card(
       clipBehavior: Clip.antiAlias,
       child: InkWell(
-        onTap: () => context.push('/workouts/${workout.id}'),
+        onTap: () => context.push(AppRoutes.workout(workout.id)),
         child: Padding(
           padding: const EdgeInsets.fromLTRB(16, 4, 12, 16),
           child: Column(
@@ -276,7 +278,7 @@ class _WorkoutTile extends StatelessWidget {
                   ),
                   Text(setsLabel(sets), style: theme.textTheme.labelLarge),
                   Text(
-                    levelLabel(workout.level.name),
+                    levelLabel(workout.level),
                     style: theme.textTheme.bodySmall,
                   ),
                 ],

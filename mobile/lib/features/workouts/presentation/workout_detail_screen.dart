@@ -3,6 +3,7 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../app/providers.dart';
+import '../../../core/routing/app_routes.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../core/widgets/section_header.dart';
 import '../../../core/widgets/training_ui.dart';
@@ -10,6 +11,7 @@ import '../../boards/widgets/board_map.dart';
 import '../../media/workout_video_player.dart';
 import '../domain/models.dart';
 import 'favorite_button.dart';
+import 'workout_labels.dart';
 
 class WorkoutDetailScreen extends ConsumerWidget {
   const WorkoutDetailScreen({required this.workoutId, super.key});
@@ -50,7 +52,7 @@ class WorkoutDetailScreen extends ConsumerWidget {
           ? await controller.copyWorkout(workout.id)
           : workout;
       if (target != null && context.mounted) {
-        context.push('/workouts/${target.id}/edit');
+        context.push(AppRoutes.editWorkout(target.id));
       }
     }
 
@@ -62,7 +64,7 @@ class WorkoutDetailScreen extends ConsumerWidget {
               : () async {
                   await controller.selectWorkout(workout.id);
                   if (context.mounted) {
-                    context.push('/workouts/${workout.id}/run');
+                    context.push(AppRoutes.runWorkout(workout.id));
                   }
                 },
           icon: Icon(canStart ? Icons.play_arrow_rounded : Icons.edit_outlined),
@@ -83,7 +85,7 @@ class WorkoutDetailScreen extends ConsumerWidget {
             if (context.canPop()) {
               context.pop();
             } else {
-              context.go('/workouts');
+              context.go(AppRoutes.workouts);
             }
           },
           icon: const Icon(Icons.arrow_back_rounded),
@@ -92,7 +94,7 @@ class WorkoutDetailScreen extends ConsumerWidget {
           FavoriteButton(workoutId: workout.id),
           if (!workout.isSystem)
             IconButton(
-              onPressed: () => context.push('/workouts/${workout.id}/edit'),
+              onPressed: () => context.push(AppRoutes.editWorkout(workout.id)),
               icon: const Icon(Icons.edit_outlined),
               tooltip: 'Edytuj',
             ),
@@ -103,7 +105,7 @@ class WorkoutDetailScreen extends ConsumerWidget {
         child: ListView(
           padding: const EdgeInsets.fromLTRB(20, 8, 20, 30),
           children: [
-            Caption(levelLabel(workout.level.name)),
+            Caption(levelLabel(workout.level)),
             const SizedBox(height: 8),
             Text(
               workout.name,
@@ -233,12 +235,12 @@ class WorkoutDetailScreen extends ConsumerWidget {
                                 .firstOrNull;
                             final left = assignment.leftHand.enabled
                                 ? assignment.leftHand.fingers
-                                      .map(_fingerLabel)
+                                      .map(fingerLabel)
                                       .join(', ')
                                 : 'wyłączona';
                             final right = assignment.rightHand.enabled
                                 ? assignment.rightHand.fingers
-                                      .map(_fingerLabel)
+                                      .map(fingerLabel)
                                       .join(', ')
                                 : 'wyłączona';
                             return Padding(
@@ -339,7 +341,7 @@ class WorkoutDetailScreen extends ConsumerWidget {
                   if (context.canPop()) {
                     context.pop();
                   } else {
-                    context.go('/workouts');
+                    context.go(AppRoutes.workouts);
                   }
                 },
               ),
@@ -349,14 +351,6 @@ class WorkoutDetailScreen extends ConsumerWidget {
     );
   }
 }
-
-String _fingerLabel(ClimbingFinger finger) => switch (finger) {
-  ClimbingFinger.thumb => 'kciuk',
-  ClimbingFinger.indexFinger => 'wskazujący',
-  ClimbingFinger.middle => 'środkowy',
-  ClimbingFinger.ring => 'serdeczny',
-  ClimbingFinger.little => 'mały',
-};
 
 class _TinyTag extends StatelessWidget {
   const _TinyTag(this.label);

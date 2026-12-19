@@ -3,6 +3,7 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../app/providers.dart';
+import '../../../core/routing/app_routes.dart';
 import '../../workouts/domain/models.dart';
 import '../widgets/board_map.dart';
 
@@ -28,7 +29,7 @@ class BoardsScreen extends ConsumerWidget {
               child: _BoardCard(
                 board: board,
                 selected: state.selectedBoardId == board.id,
-                onTap: () => context.push('/boards/${board.id}'),
+                onTap: () => context.push(AppRoutes.board(board.id)),
               ),
             ),
           ),

@@ -4,6 +4,7 @@ import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../app/providers.dart';
+import '../../../core/routing/app_routes.dart';
 import 'training_week.dart';
 
 class HistoryScreen extends ConsumerWidget {
@@ -46,7 +47,7 @@ class HistoryScreen extends ConsumerWidget {
                     ),
                     const SizedBox(height: 16),
                     FilledButton(
-                      onPressed: () => context.go('/workouts'),
+                      onPressed: () => context.go(AppRoutes.workouts),
                       child: const Text('Wybierz plan'),
                     ),
                   ],
@@ -79,7 +80,7 @@ class HistoryScreen extends ConsumerWidget {
                     ),
                     onTap: workout == null
                         ? null
-                        : () => context.push('/workouts/${workout.id}'),
+                        : () => context.push(AppRoutes.workout(workout.id)),
                     title: Text(workout?.name ?? 'Trening usunięty'),
                     subtitle: Text(
                       '$date\nWersja planu ${execution.workoutVersion} · ${execution.isSynced ? 'Zsynchronizowano' : 'Tylko lokalnie'}',

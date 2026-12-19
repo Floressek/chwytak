@@ -7,21 +7,17 @@ import 'package:material_ui/material_ui.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../../app/providers.dart';
+import '../../../core/routing/app_routes.dart';
+import '../../../core/storage/preference_keys.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../core/widgets/training_ui.dart';
 import '../../boards/widgets/board_map.dart';
 import '../domain/models.dart';
+import '../domain/workout_limits.dart';
 import 'hand_picker.dart';
+import 'workout_labels.dart';
 
 const _uuid = Uuid();
-
-const _gripOptions = <String, String>{
-  'open_hand': 'Otwarty chwyt (open hand)',
-  'half_crimp': 'Half crimp',
-  'full_crimp': 'Full crimp',
-  'three_finger_drag': 'Trzy palce (drag)',
-  'two_finger_pocket': 'Dwa palce – kieszonka',
-};
 
 class WorkoutEditorScreen extends ConsumerStatefulWidget {
   const WorkoutEditorScreen({super.key, this.workoutId});
@@ -47,7 +43,7 @@ class _WorkoutEditorScreenState extends ConsumerState<WorkoutEditorScreen> {
   Timer? _draftSaveTimer;
 
   String get _draftPreferenceKey =>
-      'workout_editor_draft:${widget.workoutId ?? 'new'}';
+      PreferenceKeys.workoutEditorDraft(widget.workoutId);
 
   @override
   void initState() {
@@ -315,8 +311,11 @@ class _WorkoutEditorScreenState extends ConsumerState<WorkoutEditorScreen> {
     final text = value?.trim().replaceAll(',', '.') ?? '';
     if (text.isEmpty) return null;
     final parsed = double.tryParse(text);
-    if (parsed == null || !parsed.isFinite || parsed < 0 || parsed > 300) {
-      return 'Podaj obciążenie od 0 do 300 kg.';
+    if (parsed == null ||
+        !parsed.isFinite ||
+        parsed < 0 ||
+        parsed > WorkoutLimits.maxLoadKg) {
+      return 'Podaj obciążenie od 0 do ${WorkoutLimits.maxLoadKg} kg.';
     }
     return null;
   }
@@ -329,45 +328,38 @@ class _WorkoutEditorScreenState extends ConsumerState<WorkoutEditorScreen> {
         return false;
       }
       final values =
-          <
-            ({TextEditingController controller, int min, int max, String label})
-          >[
+          <({TextEditingController controller, IntRange range, String label})>[
             (
               controller: exercise.setsController,
-              min: 1,
-              max: 20,
+              range: WorkoutLimits.sets,
               label: 'liczbę serii',
             ),
             (
               controller: exercise.repsController,
-              min: 1,
-              max: 30,
+              range: WorkoutLimits.reps,
               label: 'liczbę powtórzeń',
             ),
             (
               controller: exercise.hangController,
-              min: 1,
-              max: 60,
+              range: WorkoutLimits.hangSeconds,
               label: 'czas zwisu',
             ),
             (
               controller: exercise.restController,
-              min: 0,
-              max: 600,
+              range: WorkoutLimits.repRestSeconds,
               label: 'odpoczynek między powtórzeniami',
             ),
             (
               controller: exercise.setRestController,
-              min: 0,
-              max: 1800,
+              range: WorkoutLimits.setRestSeconds,
               label: 'odpoczynek między seriami',
             ),
           ];
       for (final value in values) {
         final parsed = int.tryParse(value.controller.text);
-        if (parsed == null || parsed < value.min || parsed > value.max) {
+        if (parsed == null || !value.range.contains(parsed)) {
           _showValidationError(
-            'Ćwiczenie ${index + 1}: sprawdź ${value.label} (${value.min}–${value.max}).',
+            'Ćwiczenie ${index + 1}: sprawdź ${value.label} (${value.range.min}–${value.range.max}).',
           );
           return false;
         }
@@ -376,9 +368,12 @@ class _WorkoutEditorScreenState extends ConsumerState<WorkoutEditorScreen> {
       final load = loadText.isEmpty ? null : double.tryParse(loadText);
       if (!exercise.useDifferentHoldsPerSet &&
           loadText.isNotEmpty &&
-          (load == null || !load.isFinite || load < 0 || load > 300)) {
+          (load == null ||
+              !load.isFinite ||
+              load < 0 ||
+              load > WorkoutLimits.maxLoadKg)) {
         _showValidationError(
-          'Ćwiczenie ${index + 1}: obciążenie musi mieścić się w zakresie 0–300 kg.',
+          'Ćwiczenie ${index + 1}: obciążenie musi mieścić się w zakresie 0–${WorkoutLimits.maxLoadKg} kg.',
         );
         return false;
       }
@@ -395,9 +390,12 @@ class _WorkoutEditorScreenState extends ConsumerState<WorkoutEditorScreen> {
               .replaceAll(',', '.');
           final value = text.isEmpty ? null : double.tryParse(text);
           if (text.isNotEmpty &&
-              (value == null || !value.isFinite || value < 0 || value > 300)) {
+              (value == null ||
+                  !value.isFinite ||
+                  value < 0 ||
+                  value > WorkoutLimits.maxLoadKg)) {
             _showValidationError(
-              'Ćwiczenie ${index + 1}, seria ${setIndex + 1}: obciążenie musi mieścić się w zakresie 0–300 kg.',
+              'Ćwiczenie ${index + 1}, seria ${setIndex + 1}: obciążenie musi mieścić się w zakresie 0–${WorkoutLimits.maxLoadKg} kg.',
             );
             exercise.activeSetIndex = setIndex;
             exercise.forceExpand();
@@ -498,8 +496,12 @@ class _WorkoutEditorScreenState extends ConsumerState<WorkoutEditorScreen> {
     if (!_formKey.currentState!.validate() || !_validateExercises()) return;
 
     final warmupSeconds = int.tryParse(_warmupController.text);
-    if (warmupSeconds == null || warmupSeconds < 0 || warmupSeconds > 3600) {
-      _showValidationError('Rozgrzewka musi trwać od 0 do 3600 sekund.');
+    if (warmupSeconds == null ||
+        !WorkoutLimits.warmupSeconds.contains(warmupSeconds)) {
+      _showValidationError(
+        'Rozgrzewka musi trwać od ${WorkoutLimits.warmupSeconds.min} do '
+        '${WorkoutLimits.warmupSeconds.max} sekund.',
+      );
       return;
     }
 
@@ -539,7 +541,7 @@ class _WorkoutEditorScreenState extends ConsumerState<WorkoutEditorScreen> {
     await ref.read(databaseProvider).deletePreference(_draftPreferenceKey);
     if (mounted) {
       setState(() => _saving = false);
-      context.go('/workouts/${saved.id}');
+      context.go(AppRoutes.workout(saved.id));
     }
   }
 
@@ -638,7 +640,7 @@ class _WorkoutEditorScreenState extends ConsumerState<WorkoutEditorScreen> {
           decoration: const InputDecoration(
             labelText: 'Rodzaj chwytu w tej serii',
           ),
-          items: _gripOptions.entries
+          items: gripTechniqueLabels.entries
               .map(
                 (entry) => DropdownMenuItem(
                   value: entry.key,
@@ -883,7 +885,7 @@ class _WorkoutEditorScreenState extends ConsumerState<WorkoutEditorScreen> {
               isExpanded: true,
               initialValue: draft.gripType,
               decoration: const InputDecoration(labelText: 'Technika chwytu'),
-              items: _gripOptions.entries
+              items: gripTechniqueLabels.entries
                   .map(
                     (entry) => DropdownMenuItem(
                       value: entry.key,
@@ -904,12 +906,12 @@ class _WorkoutEditorScreenState extends ConsumerState<WorkoutEditorScreen> {
                 child: _NumberField(
                   controller: draft.setsController,
                   label: 'Serie',
-                  min: 1,
-                  max: 20,
+                  min: WorkoutLimits.sets.min,
+                  max: WorkoutLimits.sets.max,
                   validator: _validateInt,
                   onChanged: (value) => setState(() {
                     final count = int.tryParse(value);
-                    if (count != null && count >= 1 && count <= 20) {
+                    if (count != null && WorkoutLimits.sets.contains(count)) {
                       draft.resizeSetSelections(count);
                     }
                     _scheduleDraftSave();
@@ -921,8 +923,8 @@ class _WorkoutEditorScreenState extends ConsumerState<WorkoutEditorScreen> {
                 child: _NumberField(
                   controller: draft.repsController,
                   label: 'Powtórzenia',
-                  min: 1,
-                  max: 30,
+                  min: WorkoutLimits.reps.min,
+                  max: WorkoutLimits.reps.max,
                   validator: _validateInt,
                   onChanged: (_) => setState(_scheduleDraftSave),
                 ),
@@ -936,8 +938,8 @@ class _WorkoutEditorScreenState extends ConsumerState<WorkoutEditorScreen> {
                 child: _NumberField(
                   controller: draft.hangController,
                   label: 'Zwis (s)',
-                  min: 1,
-                  max: 60,
+                  min: WorkoutLimits.hangSeconds.min,
+                  max: WorkoutLimits.hangSeconds.max,
                   validator: _validateInt,
                   onChanged: (_) => setState(_scheduleDraftSave),
                 ),
@@ -947,8 +949,8 @@ class _WorkoutEditorScreenState extends ConsumerState<WorkoutEditorScreen> {
                 child: _NumberField(
                   controller: draft.restController,
                   label: 'Przerwa (s)',
-                  min: 0,
-                  max: 600,
+                  min: WorkoutLimits.repRestSeconds.min,
+                  max: WorkoutLimits.repRestSeconds.max,
                   validator: _validateInt,
                   onChanged: (_) => _scheduleDraftSave(),
                 ),
@@ -959,8 +961,8 @@ class _WorkoutEditorScreenState extends ConsumerState<WorkoutEditorScreen> {
           _NumberField(
             controller: draft.setRestController,
             label: 'Przerwa między seriami (s)',
-            min: 0,
-            max: 1800,
+            min: WorkoutLimits.setRestSeconds.min,
+            max: WorkoutLimits.setRestSeconds.max,
             validator: _validateInt,
             onChanged: (_) => _scheduleDraftSave(),
           ),
@@ -1076,11 +1078,7 @@ class _WorkoutEditorScreenState extends ConsumerState<WorkoutEditorScreen> {
               items: WorkoutLevel.values.map((level) {
                 return DropdownMenuItem(
                   value: level,
-                  child: Text(switch (level) {
-                    WorkoutLevel.beginner => 'Podstawowy',
-                    WorkoutLevel.intermediate => 'Średniozaawansowany',
-                    WorkoutLevel.advanced => 'Zaawansowany',
-                  }),
+                  child: Text(levelLabel(level)),
                 );
               }).toList(),
               onChanged: (value) => setState(() {
@@ -1116,7 +1114,11 @@ class _WorkoutEditorScreenState extends ConsumerState<WorkoutEditorScreen> {
                 labelText: 'Rozgrzewka (s)',
                 helperText: 'Wpisz 0, aby pominąć rozgrzewkę.',
               ),
-              validator: (value) => _validateInt(value, min: 0, max: 3600),
+              validator: (value) => _validateInt(
+                value,
+                min: WorkoutLimits.warmupSeconds.min,
+                max: WorkoutLimits.warmupSeconds.max,
+              ),
             ),
             const SizedBox(height: 24),
             Row(

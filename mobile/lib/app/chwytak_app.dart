@@ -1,6 +1,8 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../core/config/app_assets.dart';
+import '../core/theme/app_colors.dart';
 import '../core/theme/app_theme.dart';
 import 'app_router.dart';
 import 'providers.dart';
@@ -46,7 +48,7 @@ class _LaunchTransition extends StatelessWidget {
                 ? Duration.zero
                 : const Duration(milliseconds: 540),
             child: Image.asset(
-              'assets/brand/chwytak.png',
+              AppAssets.brandMark,
               width: 168,
               excludeFromSemantics: true,
             ),
@@ -61,7 +63,7 @@ class _LaunchTransition extends StatelessWidget {
                       curve: Curves.easeInOut,
                     ).transform(value),
                 child: ColoredBox(
-                  color: const Color(0xFF0D0E10),
+                  color: AppColors.launchBackground,
                   child: Center(
                     child: Transform.scale(scale: 1 + .14 * value, child: mark),
                   ),

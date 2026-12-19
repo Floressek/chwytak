@@ -2,6 +2,7 @@ import 'package:chwytak/app/app_router.dart';
 import 'package:chwytak/app/app_state.dart';
 import 'package:chwytak/app/providers.dart';
 import 'package:chwytak/core/database/app_database.dart';
+import 'package:chwytak/core/theme/app_colors.dart';
 import 'package:chwytak/core/theme/app_theme.dart';
 import 'package:chwytak/core/utils/formatters.dart';
 import 'package:chwytak/features/boards/domain/board_catalog.dart';
@@ -263,7 +264,7 @@ void main() {
           matching: find.byType(RichText),
         ),
       );
-      expect(label.text.style?.color, AppTheme.ink);
+      expect(label.text.style?.color, AppColors.ink);
     },
   );
 

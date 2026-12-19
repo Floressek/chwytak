@@ -1,34 +1,33 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'app_colors.dart';
+
 class AppTheme {
   const AppTheme._();
-
-  static const accent = Color(0xFFC1FA51);
-  static const ink = Color(0xFF101214);
 
   static ThemeData light() => _theme(Brightness.light);
   static ThemeData dark() => _theme(Brightness.dark);
 
   static ThemeData _theme(Brightness brightness) {
     final dark = brightness == Brightness.dark;
-    final background = dark ? ink : const Color(0xFFF3F4F2);
+    final background = dark ? AppColors.ink : const Color(0xFFF3F4F2);
     final surface = dark ? const Color(0xFF1C1F22) : Colors.white;
-    final text = dark ? const Color(0xFFF8FAF6) : ink;
+    final text = dark ? const Color(0xFFF8FAF6) : AppColors.ink;
     final muted = dark ? const Color(0xFFB4BBC0) : const Color(0xFF535A60);
     final line = dark ? const Color(0xFF35393C) : const Color(0xFFDCE0DE);
-    final primary = dark ? accent : const Color(0xFF3B6400);
+    final primary = dark ? AppColors.accent : const Color(0xFF3B6400);
     final scheme =
         ColorScheme.fromSeed(
-          seedColor: accent,
+          seedColor: AppColors.accent,
           brightness: brightness,
           surface: surface,
         ).copyWith(
           primary: primary,
-          onPrimary: dark ? ink : Colors.white,
-          primaryContainer: accent,
-          onPrimaryContainer: ink,
-          secondaryContainer: accent,
-          onSecondaryContainer: ink,
+          onPrimary: dark ? AppColors.ink : Colors.white,
+          primaryContainer: AppColors.accent,
+          onPrimaryContainer: AppColors.ink,
+          secondaryContainer: AppColors.accent,
+          onSecondaryContainer: AppColors.ink,
           surfaceContainerHighest: dark
               ? const Color(0xFF292D30)
               : const Color(0xFFE7EAE7),
@@ -70,8 +69,8 @@ class AppTheme {
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
           minimumSize: const Size(48, 54),
-          backgroundColor: accent,
-          foregroundColor: ink,
+          backgroundColor: AppColors.accent,
+          foregroundColor: AppColors.ink,
           padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
           textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
           shape: shape,
@@ -102,10 +101,12 @@ class AppTheme {
         surfaceTintColor: Colors.transparent,
         elevation: 0,
         height: 72,
-        indicatorColor: accent,
+        indicatorColor: AppColors.accent,
         iconTheme: WidgetStateProperty.resolveWith(
           (states) => IconThemeData(
-            color: states.contains(WidgetState.selected) ? ink : muted,
+            color: states.contains(WidgetState.selected)
+                ? AppColors.ink
+                : muted,
             size: 24,
           ),
         ),
@@ -118,16 +119,17 @@ class AppTheme {
         ),
       ),
       chipTheme: ChipThemeData(
-        selectedColor: accent,
-        checkmarkColor: ink,
+        selectedColor: AppColors.accent,
+        checkmarkColor: AppColors.ink,
         labelStyle: TextStyle(
           fontWeight: FontWeight.w600,
           color: WidgetStateColor.resolveWith(
-            (states) => states.contains(WidgetState.selected) ? ink : text,
+            (states) =>
+                states.contains(WidgetState.selected) ? AppColors.ink : text,
           ),
         ),
         secondaryLabelStyle: const TextStyle(
-          color: ink,
+          color: AppColors.ink,
           fontWeight: FontWeight.w700,
         ),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),

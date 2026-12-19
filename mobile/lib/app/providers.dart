@@ -8,6 +8,7 @@ import 'package:uuid/uuid.dart';
 
 import '../core/database/app_database.dart';
 import '../core/network/mobile_api_client.dart';
+import '../core/storage/preference_keys.dart';
 import '../core/sync/sync_coordinator.dart';
 import '../features/auth/auth_gateway.dart';
 import '../features/boards/data/board_api_mapper.dart';
@@ -90,12 +91,12 @@ class AppController extends Notifier<AppState> {
 
   Future<void> selectBoard(String boardId) async {
     if (state.boardById(boardId) == null) return;
-    await _database.setPreference('selected_board_id', boardId);
+    await _database.setPreference(PreferenceKeys.selectedBoardId, boardId);
     state = state.copyWith(selectedBoardId: boardId);
   }
 
   Future<void> setThemeMode(ThemeMode mode) async {
-    await _database.setPreference('theme_mode', mode.name);
+    await _database.setPreference(PreferenceKeys.themeMode, mode.name);
     state = state.copyWith(themeMode: mode);
   }
 
@@ -341,7 +342,7 @@ class AppController extends Notifier<AppState> {
 
   Future<void> selectWorkout(String workoutId) async {
     if (state.workoutById(workoutId) == null) return;
-    await _database.setPreference('last_workout_id', workoutId);
+    await _database.setPreference(PreferenceKeys.lastWorkoutId, workoutId);
     state = state.copyWith(lastWorkoutId: workoutId);
   }
 
@@ -524,11 +525,6 @@ class AppController extends Notifier<AppState> {
       conflictSyncCount: await _database.conflictSyncCount(),
     );
   }
-
-  List<String> holdIdsForBoard(String boardId) {
-    final board = state.boardById(boardId) ?? initialBoards.first;
-    return board.holds.take(2).map((hold) => hold.id).toList();
-  }
 }
 
 final favoritePlansProvider = AsyncNotifierProvider<FavoritePlans, Set<String>>(
@@ -537,12 +533,13 @@ final favoritePlansProvider = AsyncNotifierProvider<FavoritePlans, Set<String>>(
 
 /// Local bookmarks use stable workout IDs and do not enter the sync queue.
 class FavoritePlans extends AsyncNotifier<Set<String>> {
-  static const _key = 'favorite_workouts';
   Future<void> _pending = Future.value();
 
   @override
   Future<Set<String>> build() async {
-    final stored = await ref.watch(databaseProvider).getPreference(_key);
+    final stored = await ref
+        .watch(databaseProvider)
+        .getPreference(PreferenceKeys.favoriteWorkouts);
     if (stored == null) return {};
     return (jsonDecode(stored) as List<Object?>).whereType<String>().toSet();
   }
@@ -556,7 +553,10 @@ class FavoritePlans extends AsyncNotifier<Set<String>> {
       if (!next.add(id)) next.remove(id);
       await ref
           .read(databaseProvider)
-          .setPreference(_key, jsonEncode(next.toList()));
+          .setPreference(
+            PreferenceKeys.favoriteWorkouts,
+            jsonEncode(next.toList()),
+          );
       if (ref.mounted) state = AsyncData(next);
     });
     _pending = save.catchError((Object _) {});

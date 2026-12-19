@@ -9,7 +9,9 @@ import 'package:uuid/uuid.dart';
 
 import '../../../app/providers.dart';
 import '../../../core/database/app_database.dart';
-import '../../../core/theme/app_theme.dart';
+import '../../../core/routing/app_routes.dart';
+import '../../../core/storage/preference_keys.dart';
+import '../../../core/theme/app_colors.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../core/widgets/training_ui.dart';
 import '../../boards/widgets/board_map.dart';
@@ -17,6 +19,7 @@ import '../../media/workout_video_player.dart';
 import '../domain/models.dart';
 import '../domain/workout_engine.dart';
 import 'training_signals.dart';
+import 'workout_labels.dart';
 
 /// Interactive workout runner. The countdown is driven by absolute phase
 /// deadlines and every state transition is cached locally for offline resume.
@@ -36,7 +39,6 @@ class WorkoutRunnerScreen extends ConsumerStatefulWidget {
 
 class _WorkoutRunnerScreenState extends ConsumerState<WorkoutRunnerScreen>
     with WidgetsBindingObserver {
-  static const _soundPreference = 'training.sound';
   late final AppDatabase _database;
   late final TrainingSignals _signals;
   bool _sound = true;
@@ -82,7 +84,8 @@ class _WorkoutRunnerScreenState extends ConsumerState<WorkoutRunnerScreen>
       return;
     }
 
-    _sound = await _database.getPreference(_soundPreference) != 'off';
+    _sound =
+        await _database.getPreference(PreferenceKeys.trainingSound) != 'off';
     final last = await _database.getLastSession();
     if (!mounted) return;
     if (last == null ||
@@ -145,7 +148,10 @@ class _WorkoutRunnerScreenState extends ConsumerState<WorkoutRunnerScreen>
     onPressed: () async {
       setState(() => _sound = !_sound);
       try {
-        await _database.setPreference(_soundPreference, _sound ? 'on' : 'off');
+        await _database.setPreference(
+          PreferenceKeys.trainingSound,
+          _sound ? 'on' : 'off',
+        );
       } catch (_) {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
@@ -352,7 +358,7 @@ class _WorkoutRunnerScreenState extends ConsumerState<WorkoutRunnerScreen>
       );
       await _database.saveSession(recorded);
       if (mounted) ref.invalidate(lastSessionProvider);
-      if (mounted) context.go('/progress');
+      if (mounted) context.go(AppRoutes.progress);
     } catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -494,7 +500,7 @@ class _WorkoutRunnerScreenState extends ConsumerState<WorkoutRunnerScreen>
     final displayRepNumber = isExerciseRest || isSetRest
         ? 1
         : (isRepRest ? session.repNumber + 1 : session.repNumber);
-    final phaseTitle = phaseLabel(session.phase.name);
+    final phaseTitle = phaseLabel(session.phase);
     final timerText = formatClock(_remainingSeconds);
     final selectedHolds = exercise.holdsForSet(displaySetNumber).toSet();
     final plannedDuration = switch (session.phase) {
@@ -531,7 +537,7 @@ class _WorkoutRunnerScreenState extends ConsumerState<WorkoutRunnerScreen>
         ? ''
         : next.phase == WorkoutPhase.completed
         ? 'Koniec treningu'
-        : '${phaseLabel(next.phase.name)} • ${WorkoutEngine.remainingSeconds(next, next.updatedAt)} s';
+        : '${phaseLabel(next.phase)} • ${WorkoutEngine.remainingSeconds(next, next.updatedAt)} s';
     final pauseButton = FilledButton.icon(
       onPressed: _togglePause,
       icon: Icon(
@@ -570,7 +576,7 @@ class _WorkoutRunnerScreenState extends ConsumerState<WorkoutRunnerScreen>
             height: landscape ? 1.05 : null,
             letterSpacing: -4,
             fontFeatures: const [FontFeature.tabularFigures()],
-            color: active ? AppTheme.ink : AppTheme.accent,
+            color: active ? AppColors.ink : AppColors.accent,
           ),
         ),
       ),
@@ -587,7 +593,7 @@ class _WorkoutRunnerScreenState extends ConsumerState<WorkoutRunnerScreen>
       child: Container(
         padding: EdgeInsets.all(landscape ? 14 : 20),
         decoration: BoxDecoration(
-          color: active ? AppTheme.accent : const Color(0xFF202527),
+          color: active ? AppColors.accent : AppColors.darkPanel,
           borderRadius: BorderRadius.circular(22),
         ),
         child: Column(
@@ -601,7 +607,7 @@ class _WorkoutRunnerScreenState extends ConsumerState<WorkoutRunnerScreen>
                   session.isPaused ? 'Pauza • $phaseTitle' : phaseTitle,
                   textAlign: TextAlign.center,
                   style: theme.textTheme.headlineMedium?.copyWith(
-                    color: active ? AppTheme.ink : Colors.white,
+                    color: active ? AppColors.ink : Colors.white,
                   ),
                 ),
               ),
@@ -624,7 +630,7 @@ class _WorkoutRunnerScreenState extends ConsumerState<WorkoutRunnerScreen>
                 value: value,
                 minHeight: 9,
                 borderRadius: BorderRadius.circular(8),
-                color: active ? AppTheme.ink : AppTheme.accent,
+                color: active ? AppColors.ink : AppColors.accent,
                 backgroundColor: active ? Colors.black26 : Colors.white24,
               ),
             ),
@@ -635,7 +641,7 @@ class _WorkoutRunnerScreenState extends ConsumerState<WorkoutRunnerScreen>
                 'Dalej • $nextLabel',
                 textAlign: TextAlign.center,
                 style: TextStyle(
-                  color: active ? AppTheme.ink : Colors.white,
+                  color: active ? AppColors.ink : Colors.white,
                   fontWeight: FontWeight.w600,
                 ),
               ),
@@ -777,10 +783,10 @@ class _WorkoutRunnerScreenState extends ConsumerState<WorkoutRunnerScreen>
               final assignment = exercise.assignmentForHold(holdId);
               final left = assignment == null || !assignment.leftHand.enabled
                   ? 'wyłączona'
-                  : assignment.leftHand.fingers.map(_fingerLabel).join(', ');
+                  : assignment.leftHand.fingers.map(fingerLabel).join(', ');
               final right = assignment == null || !assignment.rightHand.enabled
                   ? 'wyłączona'
-                  : assignment.rightHand.fingers.map(_fingerLabel).join(', ');
+                  : assignment.rightHand.fingers.map(fingerLabel).join(', ');
               return ListTile(
                 dense: true,
                 contentPadding: EdgeInsets.zero,
@@ -835,7 +841,7 @@ class _WorkoutRunnerScreenState extends ConsumerState<WorkoutRunnerScreen>
                 final router = GoRouter.of(context);
                 await _pauseForBackground();
                 if (!mounted) return;
-                router.push('/workouts/${workout.id}');
+                router.push(AppRoutes.workout(workout.id));
               },
               icon: const Icon(Icons.info_outline_rounded),
             ),
@@ -867,11 +873,3 @@ class _WorkoutRunnerScreenState extends ConsumerState<WorkoutRunnerScreen>
     );
   }
 }
-
-String _fingerLabel(ClimbingFinger finger) => switch (finger) {
-  ClimbingFinger.thumb => 'kciuk',
-  ClimbingFinger.indexFinger => 'wskazujący',
-  ClimbingFinger.middle => 'środkowy',
-  ClimbingFinger.ring => 'serdeczny',
-  ClimbingFinger.little => 'mały',
-};

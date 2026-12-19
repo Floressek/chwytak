@@ -5,33 +5,6 @@ String formatClock(int seconds) {
   return '${minutes.toString().padLeft(2, '0')}:${remainder.toString().padLeft(2, '0')}';
 }
 
-String formatDuration(Duration duration) {
-  final minutes = duration.inMinutes;
-  if (minutes < 60) return '$minutes min';
-  final hours = minutes ~/ 60;
-  final remainingMinutes = minutes % 60;
-  return remainingMinutes == 0
-      ? '$hours godz.'
-      : '$hours godz. $remainingMinutes min';
-}
-
-String levelLabel(String level) => switch (level) {
-  'beginner' => 'Podstawowy',
-  'intermediate' => 'Średniozaawansowany',
-  'advanced' => 'Zaawansowany',
-  _ => level,
-};
-
-String phaseLabel(String phase) => switch (phase) {
-  'warmup' => 'Rozgrzewka',
-  'hang' => 'Zwis',
-  'repRest' => 'Odpoczynek',
-  'setRest' => 'Przerwa między seriami',
-  'exerciseRest' => 'Przerwa między ćwiczeniami',
-  'completed' => 'Zakończono',
-  _ => phase,
-};
-
 /// Uses Polish count forms, including the exception for 12–14.
 String countLabel(int n, String one, String few, String many) {
   final plural =

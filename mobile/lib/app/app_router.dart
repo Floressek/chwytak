@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../core/routing/app_routes.dart';
 import '../features/boards/presentation/board_detail_screen.dart';
 import '../features/boards/presentation/boards_screen.dart';
 import '../features/history/presentation/history_screen.dart';
@@ -14,7 +15,7 @@ import 'app_shell.dart';
 
 final routerProvider = Provider<GoRouter>((ref) {
   return GoRouter(
-    initialLocation: '/',
+    initialLocation: AppRoutes.home,
     routes: [
       StatefulShellRoute.indexedStack(
         builder: (context, state, navigationShell) =>
@@ -23,7 +24,7 @@ final routerProvider = Provider<GoRouter>((ref) {
           StatefulShellBranch(
             routes: [
               GoRoute(
-                path: '/',
+                path: AppRoutes.home,
                 builder: (context, state) => const HomeScreen(),
               ),
             ],
@@ -31,7 +32,7 @@ final routerProvider = Provider<GoRouter>((ref) {
           StatefulShellBranch(
             routes: [
               GoRoute(
-                path: '/workouts',
+                path: AppRoutes.workouts,
                 builder: (context, state) => const WorkoutListScreen(),
               ),
             ],
@@ -39,7 +40,7 @@ final routerProvider = Provider<GoRouter>((ref) {
           StatefulShellBranch(
             routes: [
               GoRoute(
-                path: '/boards',
+                path: AppRoutes.boards,
                 builder: (context, state) => const BoardsScreen(),
               ),
             ],
@@ -47,7 +48,7 @@ final routerProvider = Provider<GoRouter>((ref) {
           StatefulShellBranch(
             routes: [
               GoRoute(
-                path: '/progress',
+                path: AppRoutes.progress,
                 builder: (context, state) => const HistoryScreen(),
               ),
             ],
@@ -55,7 +56,7 @@ final routerProvider = Provider<GoRouter>((ref) {
           StatefulShellBranch(
             routes: [
               GoRoute(
-                path: '/profile',
+                path: AppRoutes.profile,
                 builder: (context, state) => const ProfileScreen(),
               ),
             ],
@@ -63,28 +64,31 @@ final routerProvider = Provider<GoRouter>((ref) {
         ],
       ),
       GoRoute(
-        path: '/boards/:id',
-        builder: (context, state) =>
-            BoardDetailScreen(boardId: state.pathParameters['id']!),
+        path: AppRoutes.boardDetail,
+        builder: (context, state) => BoardDetailScreen(
+          boardId: state.pathParameters[AppRoutes.idParam]!,
+        ),
       ),
       GoRoute(
-        path: '/workouts/new',
+        path: AppRoutes.newWorkout,
         builder: (context, state) => const WorkoutEditorScreen(),
       ),
       GoRoute(
-        path: '/workouts/:id/edit',
-        builder: (context, state) =>
-            WorkoutEditorScreen(workoutId: state.pathParameters['id']!),
+        path: AppRoutes.workoutEdit,
+        builder: (context, state) => WorkoutEditorScreen(
+          workoutId: state.pathParameters[AppRoutes.idParam]!,
+        ),
       ),
       GoRoute(
-        path: '/workouts/:id',
-        builder: (context, state) =>
-            WorkoutDetailScreen(workoutId: state.pathParameters['id']!),
+        path: AppRoutes.workoutDetail,
+        builder: (context, state) => WorkoutDetailScreen(
+          workoutId: state.pathParameters[AppRoutes.idParam]!,
+        ),
       ),
       GoRoute(
-        path: '/workouts/:id/run',
+        path: AppRoutes.workoutRun,
         builder: (context, state) => WorkoutRunnerScreen(
-          workoutId: state.pathParameters['id']!,
+          workoutId: state.pathParameters[AppRoutes.idParam]!,
           resumeSessionId: state.extra as String?,
         ),
       ),

@@ -4,7 +4,9 @@ import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../app/providers.dart';
-import '../../../core/theme/app_theme.dart';
+import '../../../core/config/app_assets.dart';
+import '../../../core/routing/app_routes.dart';
+import '../../../core/theme/app_colors.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../core/widgets/section_header.dart';
 import '../../../core/widgets/training_ui.dart';
@@ -12,6 +14,7 @@ import '../../boards/widgets/board_map.dart';
 import '../../history/presentation/training_week.dart';
 import '../../workouts/domain/models.dart';
 import '../../workouts/domain/workout_engine.dart';
+import '../../workouts/presentation/workout_labels.dart';
 
 class HomeScreen extends ConsumerWidget {
   const HomeScreen({super.key});
@@ -49,7 +52,7 @@ class HomeScreen extends ConsumerWidget {
                 ClipRRect(
                   borderRadius: BorderRadius.circular(12),
                   child: Image.asset(
-                    'assets/brand/chwytak.png',
+                    AppAssets.brandMark,
                     width: 44,
                     excludeFromSemantics: true,
                   ),
@@ -96,7 +99,7 @@ class HomeScreen extends ConsumerWidget {
                   ),
                 IconButton(
                   tooltip: '$status • Profil',
-                  onPressed: () => context.go('/profile'),
+                  onPressed: () => context.go(AppRoutes.profile),
                   icon: Icon(
                     state.isAuthenticated
                         ? Icons.person_rounded
@@ -131,7 +134,7 @@ class HomeScreen extends ConsumerWidget {
               children: [
                 Expanded(
                   child: OutlinedButton.icon(
-                    onPressed: () => context.go('/workouts'),
+                    onPressed: () => context.go(AppRoutes.workouts),
                     icon: const Icon(Icons.view_list_outlined),
                     label: const Text('Wszystkie plany'),
                   ),
@@ -139,7 +142,7 @@ class HomeScreen extends ConsumerWidget {
                 const SizedBox(width: 10),
                 Expanded(
                   child: OutlinedButton.icon(
-                    onPressed: () => context.push('/workouts/new'),
+                    onPressed: () => context.push(AppRoutes.newWorkout),
                     icon: const Icon(Icons.add_rounded),
                     label: const Text('Nowy plan'),
                   ),
@@ -152,7 +155,7 @@ class HomeScreen extends ConsumerWidget {
               child: TrainingWeek(
                 executions: state.executions,
                 today: today,
-                onTap: () => context.go('/progress'),
+                onTap: () => context.go(AppRoutes.progress),
               ),
             ),
             if (state.conflictSyncCount > 0)
@@ -165,13 +168,13 @@ class HomeScreen extends ConsumerWidget {
                   'Konflikty synchronizacji (${state.conflictSyncCount})',
                 ),
                 subtitle: const Text('Wybierz wersję planu w profilu.'),
-                onTap: () => context.go('/profile'),
+                onTap: () => context.go(AppRoutes.profile),
               ),
             const SizedBox(height: 12),
             SectionHeader(
               title: 'Moja tablica',
               actionLabel: 'Zmień',
-              onAction: () => context.go('/boards'),
+              onAction: () => context.go(AppRoutes.boards),
             ),
             if (selected != null)
               Reveal(
@@ -179,7 +182,7 @@ class HomeScreen extends ConsumerWidget {
                 child: Card(
                   clipBehavior: Clip.antiAlias,
                   child: InkWell(
-                    onTap: () => context.push('/boards/${selected.id}'),
+                    onTap: () => context.push(AppRoutes.board(selected.id)),
                     child: Padding(
                       padding: const EdgeInsets.all(14),
                       child: Row(
@@ -226,14 +229,14 @@ class _PlanCard extends StatelessWidget {
     final sets = plan.exercises.fold(0, (sum, e) => sum + e.sets);
     void open() {
       if (session != null) {
-        context.push('/workouts/${plan.id}/run', extra: session!.id);
+        context.push(AppRoutes.runWorkout(plan.id), extra: session!.id);
       } else {
-        context.push('/workouts/${plan.id}');
+        context.push(AppRoutes.workout(plan.id));
       }
     }
 
     return Material(
-      color: const Color(0xFF202527),
+      color: AppColors.darkPanel,
       borderRadius: BorderRadius.circular(22),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
@@ -251,7 +254,7 @@ class _PlanCard extends StatelessWidget {
                       : last
                       ? 'Ostatni plan'
                       : 'Na Twoją tablicę',
-                  color: AppTheme.accent,
+                  color: AppColors.accent,
                 ),
                 const SizedBox(height: 10),
                 Text(
@@ -263,22 +266,22 @@ class _PlanCard extends StatelessWidget {
                 Text(
                   [
                     if (board != null) board!.name,
-                    levelLabel(plan.level.name),
+                    levelLabel(plan.level),
                   ].join('  ·  '),
-                  style: const TextStyle(color: Color(0xFFDBDEDC)),
+                  style: const TextStyle(color: AppColors.onDarkPanelMuted),
                 ),
                 const SizedBox(height: 18),
                 if (session case final current?)
                   Text(
                     [
-                      phaseLabel(current.phase.name),
+                      phaseLabel(current.phase),
                       if (current.phase != WorkoutPhase.warmup)
                         'Seria ${current.displaySetNumber}',
                       if (current.isPaused)
                         formatClock(current.pausedRemainingSeconds ?? 0),
                     ].join('  ·  '),
                     style: Theme.of(context).textTheme.titleMedium
-                        ?.copyWith(color: AppTheme.accent),
+                        ?.copyWith(color: AppColors.accent),
                   )
                 else
                   Wrap(
@@ -322,7 +325,7 @@ class _Fact extends StatelessWidget {
   Widget build(BuildContext context) => Row(
     mainAxisSize: MainAxisSize.min,
     children: [
-      Icon(icon, size: 18, color: AppTheme.accent),
+      Icon(icon, size: 18, color: AppColors.accent),
       const SizedBox(width: 5),
       Text(
         value,
@@ -346,7 +349,7 @@ class _Contours extends CustomPainter {
       ..strokeWidth = 1.2;
     for (var i = 0; i < 20; i++) {
       final d = i * 9.0;
-      line.color = AppTheme.accent.withValues(alpha: .28 - i * .013);
+      line.color = AppColors.accent.withValues(alpha: .28 - i * .013);
       canvas.drawPath(
         Path()
           ..moveTo(-42 - d, -10)
