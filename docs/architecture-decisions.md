@@ -48,11 +48,28 @@ Definicje obu rodzajów treningów są przechowywane w PostgreSQL, bez zapisu do
 wskazuje wspólną wersję tablicy i korzysta z jej zdjęcia, bez tworzenia kopii pliku dla użytkownika.
 
 Plan (`workouts`) ma jedną aktywną wersję, a prywatny plan dodatkowo właściciela. `workout_versions`
-przechowuje niezmienną definicję: nazwę, wskazanie wersji tablicy i uporządkowane serie. Każda
-seria ma `repetitions`, `hang_duration_seconds`, `rest_between_repetitions_seconds`,
-`rest_after_set_seconds` oraz własne chwyty (`grips`): po jednym na dłoń `LEFT`/`RIGHT`, z
-`hold_id` i listą palców. Różne serie mogą używać różnych chwytów i palców. Palce zapisujemy w
-stałej kolejności od kciuka do małego palca, więc ta sama kombinacja ma jedną postać.
+przechowuje niezmienną definicję: nazwę, opis, poziom, czas rozgrzewki, wskazanie wersji tablicy
+i uporządkowane serie. Każda seria ma `repetitions`, `hang_duration_seconds`,
+`rest_between_repetitions_seconds`, `rest_after_set_seconds` oraz własne chwyty (`grips`): po jednym
+na dłoń `LEFT`/`RIGHT`, z `hold_id` i listą palców. Różne serie mogą używać różnych chwytów i palców.
+Palce zapisujemy w stałej kolejności od kciuka do małego palca, więc ta sama kombinacja ma jedną
+postać.
+
+Opis (`description`, do 2000 znaków, pusty oznacza brak), poziom (`level`: `BEGINNER`,
+`INTERMEDIATE`, `ADVANCED` albo `null`) i rozgrzewka (`warmup_seconds`, 0 oznacza brak rozgrzewki)
+są kolumnami wersji z ograniczeniami w bazie. Seria może dodatkowo mieć ćwiczenie (`exercise`:
+`name` i opcjonalny `description`), technikę (`technique`: `OPEN_HAND`, `HALF_CRIMP`, `FULL_CRIMP`,
+`THREE_FINGER_DRAG`, `TWO_FINGER_POCKET`) i dodatkowe obciążenie (`added_load_kg`, większe od 0,
+najwyżej 500). Te pola należą do dokumentu serii i podlegają tej samej walidacji domenowej co chwyty.
+`null` oznacza wartość niewybraną, a nie poziom podstawowy czy zerowe obciążenie. Wszystkie nowe
+pola są opcjonalne, więc wcześniejsze wersje i klienci, którzy ich nie wysyłają, pozostają poprawni.
+Niewybranych pól serii nie zapisujemy w dokumencie: seria bez nich ma ten sam kształt co przed
+zmianą, więc poprzednia wersja API odczyta ją podczas wdrożenia. Wersje, które używają tych pól,
+odczyta dopiero nowy kod.
+
+Kolejne serie z równym `exercise` aplikacja pokazuje jako jedno ćwiczenie, a seria bez niego jest
+osobnym ćwiczeniem. Grupowanie zapisujemy w seriach, a nie w osobnej liście ćwiczeń, bo panel
+edytuje serie jako płaską listę: dodanie lub usunięcie serii nie może unieważnić definicji.
 
 Serie wersji są jednym dokumentem JSONB w `workout_versions.sets`. Wersja jest zapisywana raz,
 zawsze czytana w całości i nigdy nie jest zmieniana częściowo. Model domenowy waliduje dokument
@@ -87,7 +104,8 @@ powoduje rollback i usunięcie pliku z R2. Przy nieznanym wyniku `commit` zachow
 i logujemy jego identyfikator.
 
 API zapisuje pełne definicje, a nie częściowe patche. Odpowiedź treningu zachowuje płaskie pola
-`name`, `hangboard_id`, `hangboard_version` i `sets`, z identyfikatorem i metadanymi wersji.
+`name`, `description`, `level`, `warmup_seconds`, `hangboard_id`, `hangboard_version` i `sets`,
+z identyfikatorem i metadanymi wersji.
 W serii jedna dłoń ma co najwyżej jeden chwyt; obie dłonie mogą użyć tego samego chwytu. Typ
 chwytu jest wymagany przy publikacji; `depth_mm` pozostaje opcjonalne. Błędy 422 dla poprawnego
 formatu niezgodnego z danymi mają stały opis przyczyny (brak wersji tablicy, obcy chwyt, czas
@@ -168,7 +186,9 @@ wymagają przeglądu przed publikacją. Szkic należy do sesji; eksport JSON poz
 po odświeżeniu lub restarcie. Zdjęcie i definicja są publikowane razem. Panel nie zmienia zdjęć.
 
 Trening publiczny wskazuje dokładną wersję tablicy. Każda seria ma własne chwyty i dwa rodzaje
-przerw. Edycja dopisuje wersję, a przywrócenie zmienia aktywną definicję. Prywatne dane użytkowników
+przerw. Panel edytuje opis, poziom i rozgrzewkę planu; ćwiczenie, technikę i obciążenie serii
+przenosi do nowej wersji bez zmian. Nowe pola wdrażamy najpierw w API, potem w panelu: starsze API
+odrzuca nieznane pola definicji. Edycja dopisuje wersję, a przywrócenie zmienia aktywną definicję. Prywatne dane użytkowników
 nie są pokazywane w panelu. Panel usuwa tablice i treningi publiczne według reguł z sekcji
 o usuwaniu, po potwierdzeniu nieodwracalności. Pozwala też wgrać, podejrzeć lub usunąć wideo
 w nowej wersji treningu.
@@ -176,6 +196,110 @@ w nowej wersji treningu.
 Testy UI korzystają ze Streamlit AppTest i podstawionego HTTP, bez sieci. Testy przeglądarkowe
 używają osobnej bazy PostgreSQL i lokalnych adapterów OIDC/R2, dostępnych tylko z loopback;
 adaptery znajdują się w kodzie testów i nie trafiają do obrazów uruchomieniowych.
+
+### Aplikacja mobilna
+
+Aplikacja Flutter jest podzielona według funkcji (`lib/features/<nazwa>/`), a każda funkcja ma
+warstwy `domain`, `data`, `application` i `presentation`. Zależności wskazują do środka:
+`presentation -> application -> domain`, a `data` implementuje repozytoria, których potrzebuje
+`application`. `domain` nie importuje Fluttera, Riverpoda, Drift ani Dio i nie odczytuje zegara;
+czas i identyfikatory dostaje jako parametry. `lib/core/` zawiera wspólną infrastrukturę
+(konfigurację, klienta HTTP, bazę, silnik kolejki synchronizacji, motyw i wspólne widgety) i nie
+importuje funkcji. Widgety nie korzystają bezpośrednio z bazy ani z klienta HTTP. Kierunek
+importów sprawdza `mobile/test/architecture_test.dart`.
+
+Interfejsy repozytoriów należą do `domain`, a ich implementacje na Drift i klasy dostępu do danych
+(DAO) do `data` danej funkcji. Tabele mają wyłącznie proste kolumny i leżą w `core/database`,
+więc baza nie zna modeli domenowych; repozytoria mapują wiersze na modele. `application`
+deklaruje providery repozytoriów bez implementacji, a `app/composition.dart` (jedyne miejsce,
+które zna jednocześnie bazę, klienta HTTP i funkcje) podpina implementacje i rejestruje handlery
+synchronizacji. Testy podmieniają te same providery.
+
+Stan aplikacji jest podzielony na providery Riverpod dla poszczególnych funkcji zamiast jednego
+globalnego stanu. Providery deklarujemy ręcznie, bez `riverpod_generator`. Listy (tablice, plany,
+historia, ostatnia sesja, liczniki kolejki, preferencje) są strumieniami zapytań Drift, więc baza
+jest jedynym źródłem prawdy, a ekran odświeża się także po zapisie wykonanym przez synchronizację.
+Kontrolery funkcji tylko zapisują. Przed pierwszą klatką aplikacja zasila bazę wbudowanymi danymi
+i czeka na pierwsze wartości strumieni. Modele i ich serializację JSON generują `freezed`
+i `json_serializable`.
+
+Ekrany z dłuższym stanem mają kontroler w `application`: trening prowadzi `RunnerController`,
+a edycję planu `WorkoutEditorController`. Oba są providerami `autoDispose.family` dla jednego
+planu. Widget zostawia sobie tylko to, co dotyczy samego widoku: timer odświeżania, obserwację
+cyklu życia aplikacji, okna dialogowe i stan pól tekstowych. Czas daje `clockProvider`, a dźwięk,
+blokadę wygaszania ekranu i wibracje interfejs `TrainingEffects` z `domain`, więc oba kontrolery
+da się testować bez widgetów. Szkic planu (`WorkoutDraft`) jest niemutowalnym modelem
+w `domain`. Liczby trzyma jako wpisany tekst, żeby niedokończone wpisy przetrwały do zapisu,
+a walidacja zwraca pierwszy problem (`DraftIssue`) zamiast komunikatu. Edytor zapisuje szkic
+chwilę po każdej zmianie i przy zamknięciu, ale tylko gdy użytkownik coś zmienił: szkic
+nieruszonego planu zasłoniłby jego nowsze wersje przy następnym otwarciu. Zapis planu usuwa
+szkic, a szkicu w nieznanym formacie aplikacja nie przywraca.
+
+Interfejs pokazuje błędy tylko przez `userMessage` z `core/errors`. Komunikat wynika z typu
+błędu i statusu HTTP i nigdy nie zawiera treści wyjątku ani odpowiedzi serwera, która może być
+po angielsku, techniczna albo zawierać prywatne dane. Funkcje zgłaszają typowane błędy
+(`SignInFailure`, `PartialSyncFailure`) zamiast `StateError` z gotowym tekstem. Regułę sprawdza
+`mobile/test/architecture_test.dart`.
+
+Lokalna baza Drift jest pamięcią podręczną i kolejką zmian offline. Do pierwszego publicznego
+wydania aplikacji zmiana schematu może odtworzyć bazę od zera zamiast migrować dane. Kolejka
+synchronizacji przechowuje typ encji, jej identyfikator, operację i status w osobnych,
+indeksowanych kolumnach; JSON w `payload` zawiera tylko dane wysyłane do API. Plany, historia
+i sesje mają osobne kolumny dla pól, po których aplikacja filtruje, sortuje lub łączy wiersze;
+treść planu i geometria tablicy pozostają dokumentem JSON. Lokalny schemat nie wpływa na bazę
+backendu, a kontraktem między nimi jest wyłącznie REST API.
+
+Operacja w kolejce ma status `pending`, `conflict` albo `failed`. Synchronizacja wysyła operacje
+w kolejności zapisu, a błąd klasyfikuje według przyczyny. Brak sieci, przekroczenie czasu, 401,
+429 i 5xx przerywają przebieg i zostawiają operację do ponowienia. 409 oznacza konflikt, który
+rozstrzyga użytkownik. Pozostałe odpowiedzi 4xx i uszkodzony wpis kolejki oznaczają operację jako
+`failed`, bez blokowania innych encji; użytkownik może ją ponowić albo zachować zmianę tylko
+lokalnie. Kolejne operacje tej samej encji, a także wpisy historii planu, który jeszcze nie trafił
+na serwer, czekają, żeby zachować kolejność. Wpis historii wysyła wykonaną wersję planu. Jeśli
+plan miał w chwili treningu niewysłane zmiany, wersję ustala dopiero wysyłka, po tych zmianach.
+
+Pełna synchronizacja najpierw wysyła zmiany, a potem pobiera dane. Gdy odpowiedź na wysłaną
+zmianę zginęła, a pobieranie zdążyło dodać utworzony na serwerze plan lub wpis historii jako drugi
+wiersz, ponowienie z tym samym kluczem idempotencji przejmuje ten wiersz zamiast tworzyć
+duplikat. Plany, których serwer już nie zwraca (usunięte na innym urządzeniu albo przez
+administratora), znikają z urządzenia razem z historią, chyba że mają niewysłane zmiany.
+Historia planu wbudowanego trafia do jednej prywatnej kopii, używanej ponownie, dopóki trenuje
+się na niej tak samo jak na oryginale.
+
+Backend przyjmuje równoległe żądania z tym samym kluczem idempotencji. Gdy oba przejdą
+sprawdzenie klucza, unikalny klucz w bazie odrzuca drugi zapis. Usługa wycofuje wtedy transakcję
+i zwraca wynik zapisany przez pierwsze żądanie, tak jak przy zwykłym ponowieniu.
+
+Aplikacja przechowuje tylko refresh token, w bezpiecznym magazynie platformy. Token dostępu
+pobiera przy pierwszym żądaniu, a równoległe żądania z odpowiedzią 401 współdzielą jedno
+odświeżenie, bo backend zużywa refresh token przy pierwszym użyciu. Start bez sieci nie wylogowuje;
+sesję kończy dopiero odrzucenie refresh tokenu przez backend (401 lub 422).
+
+Wylogowanie unieważnia refresh token na backendzie, jeśli jest połączenie, zawsze usuwa go
+z bezpiecznego magazynu i w jednej transakcji czyści dane użytkownika: prywatne plany, historię, sesje, szkice, kolejkę, ulubione,
+ostatnio wybrany plan i profil Google. Zostają ustawienia urządzenia (motyw, dźwięk, wybrana tablica) oraz
+publiczny cache tablic i planów wspólnych. Gdy kolejka zawiera niewysłane zmiany, aplikacja przed
+wylogowaniem pyta, czy je zsynchronizować, porzucić, czy anulować wylogowanie. Plany utworzone
+lokalnie przed pierwszym logowaniem trafiają na konto, na które użytkownik się zaloguje.
+
+Lokalne dane są przypisane do konta. Aplikacja odczytuje identyfikator użytkownika (`sub`)
+z tokenu dostępu bez sprawdzania podpisu, bo token przychodzi prosto z backendu przez TLS i służy
+tylko do rozróżnienia danych na urządzeniu. Zapisuje go razem z danymi użytkownika, więc
+wylogowanie usuwa też przypisanie. Gdy sesja wygaśnie bez wylogowania i zaloguje się inne konto,
+aplikacja w jednej transakcji usuwa dane poprzedniego konta, zanim cokolwiek wyśle, i informuje
+o tym w komunikacie po zalogowaniu. Na czas logowania kolejka synchronizacji jest wstrzymana,
+żeby nie wysłać danych na nowe konto przed tym sprawdzeniem. To samo sprawdzenie wykonuje się przy
+starcie z zapisaną sesją, o ile token dostępu udało się pobrać. Dane bez przypisania (utworzone
+przed pierwszym logowaniem albo po wylogowaniu) trafiają na konto, które zaloguje się jako
+pierwsze. Jeśli przypisania nie da się zapisać, przy logowaniu ani przy starcie, aplikacja kończy
+sesję, zamiast wysyłać dane bez przypisania.
+
+Po zalogowaniu aplikacja zapisuje nazwę, e-mail i adres zdjęcia wybranego konta Google, które
+zwraca `google_sign_in`, i pokazuje je w profilu oraz na ekranie startowym. Profil jest danymi
+konta na urządzeniu: zapisuje się po przypisaniu danych i znika przy wylogowaniu. Backend go nie
+dostaje i nadal zna konto tylko po `sub`. Przywrócona sesja nie pyta Google ponownie, więc zmiana
+nazwy lub zdjęcia pojawia się po kolejnym logowaniu, a sesja sprzed zapisywania profilu pokazuje
+„Konto Google”. Zdjęcie pobiera się z adresu Google; bez sieci widać pierwszą literę nazwy.
 
 ### Uruchamianie lokalne i Railway
 

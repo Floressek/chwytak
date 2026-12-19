@@ -41,10 +41,22 @@ admin/panel/views/      one module per section, each exposing page(api, settings
 admin/panel/drafts/     pure draft validation; imports no Streamlit or httpx
 admin/panel/components/ custom Streamlit components next to their JS
 admin/tests/            no network: unit tests and Streamlit AppTest (shared data in ui.py)
+mobile/                 Flutter app and tests, native Android and iOS projects, pubspec.lock
+mobile/lib/core/        infrastructure (database tables, HTTP client, sync queue, error messages);
+                        imports no feature
+mobile/lib/features/    one folder per feature: domain/ (pure), data/ (Drift, API), application/
+                        (Riverpod providers), presentation/ (widgets)
+mobile/lib/app/         composition root: binds feature interfaces to implementations, router
 ```
 
 Dependencies point inward: `api -> services -> domain`. `infra` implements what the services need.
 `domain` imports nothing from the other layers.
+In the app, `presentation -> application -> domain`, `data` implements domain interfaces, and
+`mobile/test/architecture_test.dart` enforces the direction. Screens with more than view state
+keep it in an `application` controller, as the workout runner and editor do; widgets keep only
+timers, lifecycle events, dialogs and text fields. The UI shows errors only through `userMessage`
+from `core/errors`, never an exception's text or a server response; the architecture test checks
+this too.
 
 ## Commands
 
@@ -65,6 +77,10 @@ migrations, and waits for health. It needs Docker Compose >= 2.24.0, but no host
 `make dev` runs the API on the host with reload and uses only PostgreSQL from Compose.
 `make down` stops containers and keeps the database volume. Keep `Makefile` recipes limited
 to `uv`/`docker` commands so they work under both `cmd.exe` and sh.
+
+From `mobile/`, run `flutter pub get` and `dart run build_runner build` to generate the ignored
+Drift, `freezed` and `json_serializable` files after checkout or a model change. Run
+`flutter analyze` and `flutter test` to check the app.
 
 Report the results honestly, failures included. If a check cannot run (no Docker, no database),
 say so.

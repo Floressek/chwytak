@@ -1,3 +1,4 @@
+import hashlib
 import json
 from datetime import UTC, datetime, timedelta
 from io import BytesIO
@@ -18,6 +19,7 @@ from app.api.deps import (
     require_admin,
     require_mobile,
 )
+from app.api.workouts import _payload_hash
 from app.core.config import Settings
 from app.domain.auth import Role, User
 from app.domain.media import MediaAsset, MediaType
@@ -26,12 +28,15 @@ from app.domain.training import (
     BoardDefinition,
     Execution,
     Grip,
+    GripTechnique,
     Position,
     Shared,
     Workout,
     WorkoutDefinition,
+    WorkoutLevel,
     owner_in,
 )
+from app.infra.repositories.workouts import SqlWorkoutRepository, VersionRow, WorkoutRow
 from app.main import create_app
 from app.services.catalog import CatalogService
 from app.services.errors import (
@@ -129,6 +134,9 @@ def setup():
         "recording",
         "delete_workout",
         "video",
+        "find_workout_by_create_key",
+        "find_workout_version_by_operation",
+        "find_execution_by_operation",
     ):
         setattr(repository, name, AsyncMock())
     catalog = Mock(
@@ -321,6 +329,196 @@ def test_mobile_workout_routes_create_private_versions_and_history(setup):
     assert result.status_code == 201
     assert a.client.get(base + "/executions").status_code == 200
     assert a.client.get(f"{base}/executions/{uuid4()}").status_code == 200
+
+
+def _service_for_idempotency_tests(repository):
+    catalog = Mock()
+    store = Mock(put=AsyncMock(), delete=AsyncMock(), sign=AsyncMock())
+    media_repository = Mock(add=AsyncMock(), commit=AsyncMock(), rollback=AsyncMock())
+    media = MediaService(store, media_repository, 1024, 1024, 300, lambda: NOW)
+    return WorkoutService(repository, catalog, media, lambda: NOW)
+
+
+@pytest.mark.asyncio
+async def test_create_idempotency_returns_existing_workout_without_duplicate_insert():
+    existing = workout()
+    repository = Mock(
+        find_workout_by_create_key=AsyncMock(return_value=(existing, "a" * 64)),
+        add_workout=Mock(),
+        commit=AsyncMock(),
+    )
+    service = _service_for_idempotency_tests(repository)
+
+    result = await service.create(
+        DEFINITION, USER, idempotency_key="retry-create-1", payload_hash="a" * 64
+    )
+
+    assert result is existing
+    repository.find_workout_by_create_key.assert_awaited_once_with("retry-create-1")
+    repository.add_workout.assert_not_called()
+    repository.commit.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_idempotency_key_cannot_be_reused_with_another_payload():
+    repository = Mock(
+        find_workout_by_create_key=AsyncMock(return_value=(workout(), "a" * 64)),
+        add_workout=Mock(),
+    )
+    service = _service_for_idempotency_tests(repository)
+
+    with pytest.raises(Conflict):
+        await service.create(
+            DEFINITION, USER, idempotency_key="retry-create-1", payload_hash="b" * 64
+        )
+    repository.add_workout.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_edit_rejects_stale_if_match_version():
+    repository = Mock(
+        find_workout_version_by_operation=AsyncMock(return_value=None),
+        workout=AsyncMock(return_value=workout(version=3, active=3)),
+        add_workout=Mock(),
+    )
+    service = _service_for_idempotency_tests(repository)
+
+    with pytest.raises(Conflict):
+        await service.edit(
+            uuid4(),
+            DEFINITION,
+            USER,
+            expected_version=2,
+            idempotency_key="stale-edit-1",
+            payload_hash="a" * 64,
+        )
+    repository.add_workout.assert_not_called()
+
+
+def _racing_service(**methods):
+    """A service whose commit fails because a request with the same key committed first."""
+    repository = Mock(
+        **{
+            "add_workout": Mock(),
+            "add_execution": Mock(),
+            "activate": AsyncMock(),
+            "next_version": AsyncMock(return_value=2),
+            "workout": AsyncMock(return_value=workout()),
+            "commit": AsyncMock(side_effect=MediaWriteRejected),
+            "rollback": AsyncMock(),
+            **methods,
+        }
+    )
+    service = _service_for_idempotency_tests(repository)
+    service.catalog = Mock(board=AsyncMock(return_value=BOARD))
+    return service, repository
+
+
+@pytest.mark.asyncio
+async def test_create_racing_the_same_key_returns_the_stored_workout():
+    stored = workout()
+    service, repository = _racing_service(
+        find_workout_by_create_key=AsyncMock(side_effect=[None, (stored, "a" * 64)])
+    )
+
+    result = await service.create(DEFINITION, USER, idempotency_key="race-1", payload_hash="a" * 64)
+
+    assert result is stored
+    repository.rollback.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_edit_racing_the_same_key_returns_the_stored_version():
+    stored = workout(version=2, active=2)
+    service, repository = _racing_service(
+        find_workout_version_by_operation=AsyncMock(side_effect=[None, (stored, "a" * 64)])
+    )
+
+    result = await service.edit(
+        stored.id, DEFINITION, USER, idempotency_key="race-2", payload_hash="a" * 64
+    )
+
+    assert result is stored
+    repository.rollback.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_edit_that_waited_for_the_lock_returns_the_version_its_key_stored():
+    # The first request committed version 2 while this one waited, so If-Match is stale now.
+    stored = workout(version=2, active=2)
+    service, repository = _racing_service(
+        find_workout_version_by_operation=AsyncMock(side_effect=[None, (stored, "a" * 64)]),
+        workout=AsyncMock(return_value=stored),
+    )
+
+    result = await service.edit(
+        stored.id,
+        DEFINITION,
+        USER,
+        expected_version=1,
+        idempotency_key="race-5",
+        payload_hash="a" * 64,
+    )
+
+    assert result is stored
+    repository.add_workout.assert_not_called()
+    repository.rollback.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_record_racing_the_same_key_returns_the_stored_entry():
+    stored = execution()
+    service, repository = _racing_service(
+        find_execution_by_operation=AsyncMock(side_effect=[None, (stored, "a" * 64)])
+    )
+
+    result = await service.record(
+        stored.workout_id,
+        stored.workout_version,
+        stored.performed_at,
+        USER,
+        idempotency_key="race-3",
+        payload_hash="a" * 64,
+    )
+
+    assert result is stored
+    repository.rollback.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_a_rejected_write_without_a_stored_twin_still_fails():
+    service, repository = _racing_service(find_workout_by_create_key=AsyncMock(return_value=None))
+
+    with pytest.raises(MediaWriteRejected):
+        await service.create(DEFINITION, USER, idempotency_key="race-4", payload_hash="a" * 64)
+    with pytest.raises(MediaWriteRejected):
+        await service.create(DEFINITION, USER)
+    repository.rollback.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_execution_idempotency_returns_existing_history_entry():
+    existing = execution()
+    repository = Mock(
+        find_execution_by_operation=AsyncMock(return_value=(existing, "a" * 64)),
+        add_execution=Mock(),
+        commit=AsyncMock(),
+    )
+    service = _service_for_idempotency_tests(repository)
+
+    result = await service.record(
+        existing.workout_id,
+        existing.workout_version,
+        existing.performed_at,
+        USER,
+        idempotency_key="retry-execution-1",
+        payload_hash="a" * 64,
+    )
+
+    assert result is existing
+    repository.find_execution_by_operation.assert_awaited_once_with("retry-execution-1")
+    repository.add_execution.assert_not_called()
+    repository.commit.assert_not_awaited()
 
 
 def test_admin_can_create_shared_workouts_but_not_access_private_definitions(setup):
@@ -561,6 +759,123 @@ def test_each_set_has_its_own_grips_and_both_rests():
     for invalid in ({"rest_after_set_seconds": -1}, {"grips": []}):
         with pytest.raises(ValidationError):
             WorkoutDefinition.model_validate(DEFINITION_DATA | {"sets": [SET | invalid]})
+
+
+DETAILED_SET = SET | {
+    "exercise": {"name": "Pocket repeaters", "description": "Keep the shoulders active."},
+    "technique": "HALF_CRIMP",
+    "added_load_kg": 2.5,
+}
+DETAILED_DATA = DEFINITION_DATA | {
+    "description": "Short strength block.",
+    "level": "ADVANCED",
+    "warmup_seconds": 300,
+    "sets": [DETAILED_SET, SET],
+}
+
+
+def test_plan_details_and_set_extras_default_to_unset():
+    assert (DEFINITION.description, DEFINITION.level, DEFINITION.warmup_seconds) == ("", None, 0)
+    plain = DEFINITION.sets[0]
+    assert (plain.exercise, plain.technique, plain.added_load_kg) == (None, None, None)
+    detailed = WorkoutDefinition.model_validate(DETAILED_DATA)
+    assert detailed.level is WorkoutLevel.ADVANCED
+    assert detailed.sets[0].technique is GripTechnique.HALF_CRIMP
+    assert detailed.sets[0].exercise is not None
+    assert detailed.sets[0].exercise.name == "Pocket repeaters"
+
+
+@pytest.mark.parametrize(
+    "plan",
+    [
+        {"level": "EXPERT"},
+        {"level": "beginner"},
+        {"warmup_seconds": -1},
+        {"warmup_seconds": 86401},
+        {"description": "x" * 2001},
+    ],
+)
+def test_plan_details_are_validated(plan):
+    with pytest.raises(ValidationError):
+        WorkoutDefinition.model_validate(DEFINITION_DATA | plan)
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {"technique": "PINCH"},
+        {"added_load_kg": 0},
+        {"added_load_kg": 500.5},
+        {"added_load_kg": float("nan")},
+        {"exercise": {"name": " "}},
+        {"exercise": {"name": "Hang", "description": "x" * 2001}},
+        {"exercise": {"name": "Hang", "unknown": True}},
+    ],
+)
+def test_set_extras_are_validated(extra):
+    with pytest.raises(ValidationError):
+        WorkoutDefinition.model_validate(DEFINITION_DATA | {"sets": [SET | extra]})
+
+
+def test_versions_stored_before_plan_details_still_read():
+    identity = WorkoutRow(id=uuid4(), owner_id=USER, active_version=1, created_at=NOW)
+    row = VersionRow(
+        workout_id=identity.id,
+        version=1,
+        name="Workout",
+        description="",
+        level=None,
+        warmup_seconds=0,
+        hangboard_id="board",
+        hangboard_version=1,
+        sets=[SET],
+        created_at=NOW,
+    )
+    assert row.to_workout(identity).definition == DEFINITION
+
+
+def test_unset_set_details_are_left_out_of_the_stored_document():
+    session = Mock()
+    repository = SqlWorkoutRepository(session)
+    detailed = workout().model_copy(
+        update={"definition": WorkoutDefinition.model_validate(DETAILED_DATA), "version": 2}
+    )
+    repository.add_workout(detailed)
+    stored = session.add.call_args.args[0]
+    assert isinstance(stored, VersionRow)
+    assert (stored.description, stored.level, stored.warmup_seconds) == (
+        "Short strength block.",
+        "ADVANCED",
+        300,
+    )
+    assert stored.sets[0]["technique"] == "HALF_CRIMP"
+    assert stored.sets[1].keys() == SET.keys()
+    assert stored.to_workout(WorkoutRow(active_version=2, owner_id=USER)).definition == (
+        detailed.definition
+    )
+
+
+def test_mobile_round_trips_plan_details_and_set_extras(setup):
+    body = setup.client.post("/api/v1/workouts", json=DETAILED_DATA).json()
+    assert (body["description"], body["level"], body["warmup_seconds"]) == (
+        "Short strength block.",
+        "ADVANCED",
+        300,
+    )
+    assert body["sets"][0]["exercise"] == DETAILED_SET["exercise"]
+    assert body["sets"][0]["technique"] == "HALF_CRIMP"
+    assert body["sets"][0]["added_load_kg"] == 2.5
+    assert body["sets"][1]["technique"] is None
+
+
+def test_request_fingerprint_is_unchanged_for_fields_left_at_defaults():
+    # Retries keep their Idempotency-Key across a deployment that adds optional fields.
+    before = json.dumps(DEFINITION_DATA, sort_keys=True, separators=(",", ":"))
+    expected = hashlib.sha256(before.encode("utf-8")).hexdigest()
+    explicit = DEFINITION_DATA | {"description": "", "level": None, "warmup_seconds": 0}
+    assert _payload_hash(DEFINITION) == expected
+    assert _payload_hash(WorkoutDefinition.model_validate(explicit)) == expected
+    assert _payload_hash(WorkoutDefinition.model_validate(DETAILED_DATA)) != expected
 
 
 def test_shared_scope_is_explicit_and_never_owns_private_data():

@@ -48,6 +48,8 @@ class WorkoutRow(Base):
     owner_id: Mapped[UUID | None] = mapped_column(ForeignKey("users.id"), index=True)
     active_version: Mapped[int]
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    create_idempotency_key: Mapped[str | None] = mapped_column(String(128), unique=True)
+    create_payload_hash: Mapped[str | None] = mapped_column(String(64))
 
 
 class VersionRow(Base):
@@ -69,6 +71,10 @@ class VersionRow(Base):
         ForeignKeyConstraint(
             ["hangboard_id", "hangboard_version"], ["hangboards.id", "hangboards.version"]
         ),
+        CheckConstraint(
+            "level IS NULL OR level IN ('BEGINNER','INTERMEDIATE','ADVANCED')", name="valid_level"
+        ),
+        CheckConstraint("warmup_seconds BETWEEN 0 AND 86400", name="valid_warmup"),
     )
 
     workout_id: Mapped[UUID] = mapped_column(
@@ -76,6 +82,10 @@ class VersionRow(Base):
     )
     version: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(160))
+    # Server defaults let the previous app version insert rows during a deployment.
+    description: Mapped[str] = mapped_column(String(2000), server_default="")
+    level: Mapped[str | None] = mapped_column(String(12))
+    warmup_seconds: Mapped[int] = mapped_column(server_default="0")
     hangboard_id: Mapped[str] = mapped_column(String(80))
     hangboard_version: Mapped[int]
     sets: Mapped[list[dict[str, Any]]] = mapped_column(JSONB)
@@ -84,6 +94,8 @@ class VersionRow(Base):
     video_id: Mapped[UUID | None] = mapped_column(
         ForeignKey("media_assets.id", deferrable=True, initially="DEFERRED")
     )
+    operation_idempotency_key: Mapped[str | None] = mapped_column(String(128), unique=True)
+    operation_payload_hash: Mapped[str | None] = mapped_column(String(64))
 
     def to_workout(self, identity: WorkoutRow) -> Workout:
         """Combine this version with its identity; the JSONB sets are revalidated."""
@@ -97,6 +109,9 @@ class VersionRow(Base):
             definition=WorkoutDefinition.model_validate(
                 {
                     "name": self.name,
+                    "description": self.description,
+                    "level": self.level,
+                    "warmup_seconds": self.warmup_seconds,
                     "hangboard_id": self.hangboard_id,
                     "hangboard_version": self.hangboard_version,
                     "sets": self.sets,
@@ -127,6 +142,8 @@ class ExecutionRow(Base):
     recording_id: Mapped[UUID | None] = mapped_column(
         ForeignKey("media_assets.id", deferrable=True, initially="DEFERRED"), unique=True
     )
+    operation_idempotency_key: Mapped[str | None] = mapped_column(String(128), unique=True)
+    operation_payload_hash: Mapped[str | None] = mapped_column(String(64))
 
     def to_execution(self) -> Execution:
         """Map to the domain value; recording_id stays None until an upload succeeds."""
@@ -194,7 +211,48 @@ class SqlWorkoutRepository(SqlMediaRepository):
         )
         return int(maximum or 0) + 1
 
-    def add_workout(self, workout: Workout) -> None:
+    async def find_workout_by_create_key(self, key: str) -> tuple[Workout, str | None] | None:
+        """Find a previously committed first-version create operation."""
+        row = await self._session.scalar(
+            select(WorkoutRow).where(WorkoutRow.create_idempotency_key == key)
+        )
+        if row is None:
+            return None
+        version = await self._session.scalar(
+            select(VersionRow).where(VersionRow.workout_id == row.id, VersionRow.version == 1)
+        )
+        return None if version is None else (version.to_workout(row), row.create_payload_hash)
+
+    async def find_workout_version_by_operation(
+        self, key: str
+    ) -> tuple[Workout, str | None] | None:
+        """Find an immutable version created by a previously acknowledged operation."""
+        result = (
+            await self._session.execute(
+                select(WorkoutRow, VersionRow)
+                .join(VersionRow, VersionRow.workout_id == WorkoutRow.id)
+                .where(VersionRow.operation_idempotency_key == key)
+            )
+        ).one_or_none()
+        if result is None:
+            return None
+        identity, version = result
+        return version.to_workout(identity), version.operation_payload_hash
+
+    async def find_execution_by_operation(self, key: str) -> tuple[Execution, str | None] | None:
+        """Find a previously committed history operation."""
+        row = await self._session.scalar(
+            select(ExecutionRow).where(ExecutionRow.operation_idempotency_key == key)
+        )
+        return None if row is None else (row.to_execution(), row.operation_payload_hash)
+
+    def add_workout(
+        self,
+        workout: Workout,
+        *,
+        idempotency_key: str | None = None,
+        payload_hash: str | None = None,
+    ) -> None:
         """Stage a version, plus the identity for version 1; nothing is written yet."""
         if workout.version == 1:
             self._session.add(
@@ -203,6 +261,8 @@ class SqlWorkoutRepository(SqlMediaRepository):
                     owner_id=workout.owner_id,
                     active_version=1,
                     created_at=workout.created_at,
+                    create_idempotency_key=idempotency_key,
+                    create_payload_hash=payload_hash,
                 )
             )
         definition = workout.definition
@@ -211,11 +271,18 @@ class SqlWorkoutRepository(SqlMediaRepository):
                 workout_id=workout.id,
                 version=workout.version,
                 name=definition.name,
+                description=definition.description,
+                level=definition.level,
+                warmup_seconds=definition.warmup_seconds,
                 hangboard_id=definition.hangboard_id,
                 hangboard_version=definition.hangboard_version,
-                sets=[item.model_dump(mode="json") for item in definition.sets],
+                # Unset optional keys are omitted, so a set without them keeps the shape that
+                # code from before those keys existed can still read.
+                sets=[item.model_dump(mode="json", exclude_none=True) for item in definition.sets],
                 created_at=workout.created_at,
                 video_id=workout.video_id,
+                operation_idempotency_key=idempotency_key if workout.version > 1 else None,
+                operation_payload_hash=payload_hash if workout.version > 1 else None,
             )
         )
 
@@ -296,9 +363,21 @@ class SqlWorkoutRepository(SqlMediaRepository):
         )
         return None if row is None else row.to_execution()
 
-    def add_execution(self, execution: Execution) -> None:
+    def add_execution(
+        self,
+        execution: Execution,
+        *,
+        idempotency_key: str | None = None,
+        payload_hash: str | None = None,
+    ) -> None:
         """Stage an execution for the service's commit."""
-        self._session.add(ExecutionRow(**execution.model_dump()))
+        self._session.add(
+            ExecutionRow(
+                **execution.model_dump(),
+                operation_idempotency_key=idempotency_key,
+                operation_payload_hash=payload_hash,
+            )
+        )
 
     async def attach_recording(self, execution_id: UUID, asset_id: UUID) -> bool:
         """Conditional UPDATE: attach only while recording_id IS NULL."""

@@ -14,6 +14,8 @@ from panel.drafts import Json
 from panel.drafts.workouts import (
     FINGER_LABELS,
     FINGERS,
+    LEVEL_LABELS,
+    LEVELS,
     WorkoutDraft,
     checked_video,
     new_set,
@@ -60,7 +62,18 @@ def _versions(api: AdminApi, workouts: list[Json]) -> None:
         )
         version = versions[chosen]
         st.json(
-            {key: version[key] for key in ("name", "hangboard_id", "hangboard_version", "sets")},
+            {
+                key: version.get(key)
+                for key in (
+                    "name",
+                    "description",
+                    "level",
+                    "warmup_seconds",
+                    "hangboard_id",
+                    "hangboard_version",
+                    "sets",
+                )
+            },
             expanded=False,
         )
         if version["has_video"] and st.toggle(
@@ -201,6 +214,31 @@ def page(api: AdminApi, settings: Settings) -> None:
     draft.name = st.text_input(
         "Nazwa treningu", value=draft.name, max_chars=160, key=f"workout_name_{draft.uid}"
     )
+    draft.description = st.text_area(
+        "Opis treningu",
+        value=draft.description,
+        max_chars=2000,
+        key=f"workout_description_{draft.uid}",
+    )
+    levels: list[str | None] = [None, *LEVELS]
+    draft.level = st.selectbox(
+        "Poziom trudności",
+        levels,
+        index=levels.index(draft.level) if draft.level in levels else 0,
+        format_func=lambda value: "Nie określono" if value is None else LEVEL_LABELS[value],
+        key=f"workout_level_{draft.uid}",
+    )
+    draft.warmup_seconds = int(
+        st.number_input(
+            "Rozgrzewka [s]",
+            min_value=0,
+            max_value=86400,
+            value=draft.warmup_seconds,
+            step=1,
+            key=f"workout_warmup_{draft.uid}",
+        )
+    )
+    st.caption("Ćwiczenie, technika i obciążenie serii przechodzą do nowej wersji bez zmian.")
     board_id = st.selectbox(
         "Tablica treningu",
         list(by_id),
