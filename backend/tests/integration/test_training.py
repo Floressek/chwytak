@@ -234,6 +234,43 @@ async def test_database_enforces_active_version_and_set_document_shape(api, sess
         await session.rollback()
 
 
+async def test_plan_details_and_set_extras_are_stored_and_checked(api, sessions):
+    client, _store, _current, _owner, _other = api
+    board_id = "board-" + uuid4().hex
+    await publish(client, board_id)
+    body = definition(board_id)
+    plain = body["sets"][0]
+    detailed = body | {
+        "description": "Strength block",
+        "level": "INTERMEDIATE",
+        "warmup_seconds": 240,
+        "sets": [
+            plain | {"exercise": {"name": "Pockets"}, "technique": "OPEN_HAND", "added_load_kg": 5},
+            plain,
+        ],
+    }
+    result = await client.post("workouts", json=detailed)
+    assert result.status_code == 201, result.text
+    identity = result.json()["id"]
+    fetched = (await client.get(f"workouts/{identity}")).json()
+    assert (fetched["description"], fetched["level"], fetched["warmup_seconds"]) == (
+        "Strength block",
+        "INTERMEDIATE",
+        240,
+    )
+    assert fetched["sets"][0]["exercise"] == {"name": "Pockets", "description": ""}
+    assert fetched["sets"][0]["added_load_kg"] == 5
+    assert fetched["sets"][1]["technique"] is None
+    for column, invalid in (("level", "EXPERT"), ("warmup_seconds", -1)):
+        async with sessions() as session:
+            row = await session.scalar(select(VersionRow).where(VersionRow.workout_id == identity))
+            assert row.sets[1].keys() == plain.keys()
+            setattr(row, column, invalid)
+            with pytest.raises(IntegrityError):
+                await session.commit()
+            await session.rollback()
+
+
 async def test_migration_matches_registered_models(sessions):
     from alembic.autogenerate import compare_metadata
     from alembic.migration import MigrationContext

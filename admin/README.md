@@ -101,6 +101,11 @@ its own repetitions, hang time, rest between repetitions, rest after the series,
 fingers. Clicking a hold on the photo assigns it to the selected hand of the previewed series.
 The two rests may be zero; finger combinations follow the thumb-to-little-finger order.
 
+A workout also has an optional description, a difficulty level ("Nie określono" leaves it unrated)
+and a warm-up in seconds, where 0 means no warm-up. The mobile app may add an exercise name,
+grip technique and added load to a series; the panel does not edit them but keeps them unchanged in
+the next version.
+
 Duplicate, remove, and reorder draft series. Save creates a new active version. The history view
 shows every immutable version and restores an older active selection without rewriting definitions
 or execution history.

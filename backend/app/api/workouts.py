@@ -36,9 +36,13 @@ Service = Annotated[WorkoutService, Depends(get_workout_service)]
 
 
 def _payload_hash(value: Definition) -> str:
-    """Stable request fingerprint used to reject key reuse with another body."""
+    """Stable request fingerprint used to reject key reuse with another body.
+
+    Fields left at their defaults are excluded, so adding an optional field does not change the
+    fingerprint of a retried request stored before the field existed.
+    """
     payload = json.dumps(
-        value.model_dump(mode="json"), sort_keys=True, separators=(",", ":")
+        value.model_dump(mode="json", exclude_defaults=True), sort_keys=True, separators=(",", ":")
     ).encode("utf-8")
     return hashlib.sha256(payload).hexdigest()
 

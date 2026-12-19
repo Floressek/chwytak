@@ -71,6 +71,10 @@ class VersionRow(Base):
         ForeignKeyConstraint(
             ["hangboard_id", "hangboard_version"], ["hangboards.id", "hangboards.version"]
         ),
+        CheckConstraint(
+            "level IS NULL OR level IN ('BEGINNER','INTERMEDIATE','ADVANCED')", name="valid_level"
+        ),
+        CheckConstraint("warmup_seconds BETWEEN 0 AND 86400", name="valid_warmup"),
     )
 
     workout_id: Mapped[UUID] = mapped_column(
@@ -78,6 +82,10 @@ class VersionRow(Base):
     )
     version: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(160))
+    # Server defaults let the previous app version insert rows during a deployment.
+    description: Mapped[str] = mapped_column(String(2000), server_default="")
+    level: Mapped[str | None] = mapped_column(String(12))
+    warmup_seconds: Mapped[int] = mapped_column(server_default="0")
     hangboard_id: Mapped[str] = mapped_column(String(80))
     hangboard_version: Mapped[int]
     sets: Mapped[list[dict[str, Any]]] = mapped_column(JSONB)
@@ -101,6 +109,9 @@ class VersionRow(Base):
             definition=WorkoutDefinition.model_validate(
                 {
                     "name": self.name,
+                    "description": self.description,
+                    "level": self.level,
+                    "warmup_seconds": self.warmup_seconds,
                     "hangboard_id": self.hangboard_id,
                     "hangboard_version": self.hangboard_version,
                     "sets": self.sets,
@@ -266,9 +277,14 @@ class SqlWorkoutRepository(SqlMediaRepository):
                 workout_id=workout.id,
                 version=workout.version,
                 name=definition.name,
+                description=definition.description,
+                level=definition.level,
+                warmup_seconds=definition.warmup_seconds,
                 hangboard_id=definition.hangboard_id,
                 hangboard_version=definition.hangboard_version,
-                sets=[item.model_dump(mode="json") for item in definition.sets],
+                # Unset optional keys are omitted, so a set without them keeps the shape that
+                # code from before those keys existed can still read.
+                sets=[item.model_dump(mode="json", exclude_none=True) for item in definition.sets],
                 created_at=workout.created_at,
                 video_id=workout.video_id,
                 operation_idempotency_key=idempotency_key if workout.version > 1 else None,

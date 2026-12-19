@@ -1,4 +1,4 @@
-"""Workout drafts: per-set grips, rests and an optional video for the next version."""
+"""Workout drafts: plan details, per-set grips and rests, and an optional video."""
 
 import copy
 from dataclasses import dataclass, field
@@ -13,6 +13,12 @@ FINGER_LABELS = {
     "MIDDLE": "Środkowy",
     "RING": "Serdeczny",
     "LITTLE": "Mały",
+}
+LEVELS = ["BEGINNER", "INTERMEDIATE", "ADVANCED"]
+LEVEL_LABELS = {
+    "BEGINNER": "Podstawowy",
+    "INTERMEDIATE": "Średniozaawansowany",
+    "ADVANCED": "Zaawansowany",
 }
 
 
@@ -42,6 +48,9 @@ class WorkoutDraft:
 
     id: str | None = None
     name: str = ""
+    description: str = ""
+    level: str | None = None  # None: the author has not rated the plan
+    warmup_seconds: int = 0
     board_id: str = ""
     board_version: int = 1
     sets: list[Json] = field(default_factory=lambda: [new_set()])
@@ -61,8 +70,17 @@ class WorkoutDraft:
             for item in self.sets
         ):
             raise DraftError("Każda seria wymaga chwytu i palców dla co najmniej jednej dłoni.")
+        if (
+            len(self.description) > 2000
+            or self.level not in (None, *LEVELS)
+            or not 0 <= self.warmup_seconds <= 86400
+        ):
+            raise DraftError("Sprawdź opis, poziom i czas rozgrzewki.")
         return {
             "name": self.name.strip(),
+            "description": self.description.strip(),
+            "level": self.level,
+            "warmup_seconds": self.warmup_seconds,
             "hangboard_id": self.board_id,
             "hangboard_version": self.board_version,
             "sets": copy.deepcopy(self.sets),
@@ -70,10 +88,16 @@ class WorkoutDraft:
 
 
 def workout_draft(workout: Json) -> WorkoutDraft:
-    """Copy a published version so local editing cannot mutate the API response."""
+    """Copy a published version so local editing cannot mutate the API response.
+
+    Plan details fall back to unset values when an older API omits them.
+    """
     return WorkoutDraft(
         id=workout["id"],
         name=workout["name"],
+        description=workout.get("description", ""),
+        level=workout.get("level"),
+        warmup_seconds=workout.get("warmup_seconds", 0),
         board_id=workout["hangboard_id"],
         board_version=workout["hangboard_version"],
         sets=copy.deepcopy(workout["sets"]),

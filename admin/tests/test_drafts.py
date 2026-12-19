@@ -133,6 +133,44 @@ def test_workout_drafts_require_grips_and_do_not_mutate_published_versions():
     assert new_set()["rest_between_repetitions_seconds"] == 3
 
 
+def test_workout_drafts_carry_plan_details_through_a_new_version():
+    published = {
+        "id": "workout",
+        "name": "Workout",
+        "description": "Short block",
+        "level": "ADVANCED",
+        "warmup_seconds": 300,
+        "hangboard_id": "board",
+        "hangboard_version": 1,
+        "sets": [
+            new_set()
+            | {
+                "grips": [{"hand": "LEFT", "hold_id": "left", "fingers": ["RING"]}],
+                "exercise": {"name": "Pockets", "description": ""},
+                "technique": "HALF_CRIMP",
+                "added_load_kg": 2.5,
+            }
+        ],
+    }
+    definition = workout_draft(published).definition()
+    assert definition == {key: value for key, value in published.items() if key != "id"}
+    unrated = WorkoutDraft(name="Workout", board_id="board")
+    unrated.sets[0]["grips"] = [{"hand": "LEFT", "hold_id": "left", "fingers": ["RING"]}]
+    assert unrated.definition()["level"] is None
+
+
+@pytest.mark.parametrize(
+    "patch", [{"level": "EXPERT"}, {"warmup_seconds": -1}, {"description": "x" * 2001}]
+)
+def test_invalid_plan_details_are_rejected_before_publication(patch):
+    draft = WorkoutDraft(name="Workout", board_id="board")
+    draft.sets[0]["grips"] = [{"hand": "LEFT", "hold_id": "left", "fingers": ["RING"]}]
+    for field, value in patch.items():
+        setattr(draft, field, value)
+    with pytest.raises(ValueError):
+        draft.definition()
+
+
 def test_auth_config_uses_secrets_from_settings_only_and_exposes_only_id_token():
     import tomllib
 

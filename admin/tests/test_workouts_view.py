@@ -27,6 +27,30 @@ def test_workout_edit_keeps_old_board_version_and_saves_new_workout_version(app_
     assert at.success
 
 
+def test_plan_details_are_edited_and_set_extras_survive_a_new_version(app_setup):
+    at, api = app_setup
+    at.session_state["page"] = "Treningi publiczne"
+    detailed = copy.deepcopy(SET) | {"technique": "OPEN_HAND", "added_load_kg": 5.0}
+    at.session_state["workout_draft"] = WorkoutDraft(
+        id="workout", name="Workout", board_id="board", board_version=1, sets=[detailed]
+    )
+    at.run()
+    widget(at.text_area, "Opis treningu").input("Blok siłowy").run()
+    widget(at.selectbox, "Poziom trudności").select("INTERMEDIATE").run()
+    widget(at.number_input, "Rozgrzewka [s]").set_value(240).run()
+    widget(at.checkbox, "Sprawdziłem serie, palce i wersję tablicy").check().run()
+    button(at, "Zapisz nową wersję treningu").click().run()
+    assert not at.exception
+    definition = api.save_workout.call_args.args[0]
+    assert (definition["description"], definition["level"], definition["warmup_seconds"]) == (
+        "Blok siłowy",
+        "INTERMEDIATE",
+        240,
+    )
+    assert definition["sets"][0]["technique"] == "OPEN_HAND"
+    assert definition["sets"][0]["added_load_kg"] == 5.0
+
+
 def test_workout_versions_can_be_restored_without_editing_history(app_setup):
     at, api = app_setup
     at.session_state["page"] = "Treningi publiczne"

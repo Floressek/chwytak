@@ -48,11 +48,28 @@ Definicje obu rodzajów treningów są przechowywane w PostgreSQL, bez zapisu do
 wskazuje wspólną wersję tablicy i korzysta z jej zdjęcia, bez tworzenia kopii pliku dla użytkownika.
 
 Plan (`workouts`) ma jedną aktywną wersję, a prywatny plan dodatkowo właściciela. `workout_versions`
-przechowuje niezmienną definicję: nazwę, wskazanie wersji tablicy i uporządkowane serie. Każda
-seria ma `repetitions`, `hang_duration_seconds`, `rest_between_repetitions_seconds`,
-`rest_after_set_seconds` oraz własne chwyty (`grips`): po jednym na dłoń `LEFT`/`RIGHT`, z
-`hold_id` i listą palców. Różne serie mogą używać różnych chwytów i palców. Palce zapisujemy w
-stałej kolejności od kciuka do małego palca, więc ta sama kombinacja ma jedną postać.
+przechowuje niezmienną definicję: nazwę, opis, poziom, czas rozgrzewki, wskazanie wersji tablicy
+i uporządkowane serie. Każda seria ma `repetitions`, `hang_duration_seconds`,
+`rest_between_repetitions_seconds`, `rest_after_set_seconds` oraz własne chwyty (`grips`): po jednym
+na dłoń `LEFT`/`RIGHT`, z `hold_id` i listą palców. Różne serie mogą używać różnych chwytów i palców.
+Palce zapisujemy w stałej kolejności od kciuka do małego palca, więc ta sama kombinacja ma jedną
+postać.
+
+Opis (`description`, do 2000 znaków, pusty oznacza brak), poziom (`level`: `BEGINNER`,
+`INTERMEDIATE`, `ADVANCED` albo `null`) i rozgrzewka (`warmup_seconds`, 0 oznacza brak rozgrzewki)
+są kolumnami wersji z ograniczeniami w bazie. Seria może dodatkowo mieć ćwiczenie (`exercise`:
+`name` i opcjonalny `description`), technikę (`technique`: `OPEN_HAND`, `HALF_CRIMP`, `FULL_CRIMP`,
+`THREE_FINGER_DRAG`, `TWO_FINGER_POCKET`) i dodatkowe obciążenie (`added_load_kg`, większe od 0,
+najwyżej 500). Te pola należą do dokumentu serii i podlegają tej samej walidacji domenowej co chwyty.
+`null` oznacza wartość niewybraną, a nie poziom podstawowy czy zerowe obciążenie. Wszystkie nowe
+pola są opcjonalne, więc wcześniejsze wersje i klienci, którzy ich nie wysyłają, pozostają poprawni.
+Niewybranych pól serii nie zapisujemy w dokumencie: seria bez nich ma ten sam kształt co przed
+zmianą, więc poprzednia wersja API odczyta ją podczas wdrożenia. Wersje, które używają tych pól,
+odczyta dopiero nowy kod.
+
+Kolejne serie z równym `exercise` aplikacja pokazuje jako jedno ćwiczenie, a seria bez niego jest
+osobnym ćwiczeniem. Grupowanie zapisujemy w seriach, a nie w osobnej liście ćwiczeń, bo panel
+edytuje serie jako płaską listę: dodanie lub usunięcie serii nie może unieważnić definicji.
 
 Serie wersji są jednym dokumentem JSONB w `workout_versions.sets`. Wersja jest zapisywana raz,
 zawsze czytana w całości i nigdy nie jest zmieniana częściowo. Model domenowy waliduje dokument
@@ -87,7 +104,8 @@ powoduje rollback i usunięcie pliku z R2. Przy nieznanym wyniku `commit` zachow
 i logujemy jego identyfikator.
 
 API zapisuje pełne definicje, a nie częściowe patche. Odpowiedź treningu zachowuje płaskie pola
-`name`, `hangboard_id`, `hangboard_version` i `sets`, z identyfikatorem i metadanymi wersji.
+`name`, `description`, `level`, `warmup_seconds`, `hangboard_id`, `hangboard_version` i `sets`,
+z identyfikatorem i metadanymi wersji.
 W serii jedna dłoń ma co najwyżej jeden chwyt; obie dłonie mogą użyć tego samego chwytu. Typ
 chwytu jest wymagany przy publikacji; `depth_mm` pozostaje opcjonalne. Błędy 422 dla poprawnego
 formatu niezgodnego z danymi mają stały opis przyczyny (brak wersji tablicy, obcy chwyt, czas
@@ -168,7 +186,9 @@ wymagają przeglądu przed publikacją. Szkic należy do sesji; eksport JSON poz
 po odświeżeniu lub restarcie. Zdjęcie i definicja są publikowane razem. Panel nie zmienia zdjęć.
 
 Trening publiczny wskazuje dokładną wersję tablicy. Każda seria ma własne chwyty i dwa rodzaje
-przerw. Edycja dopisuje wersję, a przywrócenie zmienia aktywną definicję. Prywatne dane użytkowników
+przerw. Panel edytuje opis, poziom i rozgrzewkę planu; ćwiczenie, technikę i obciążenie serii
+przenosi do nowej wersji bez zmian. Nowe pola wdrażamy najpierw w API, potem w panelu: starsze API
+odrzuca nieznane pola definicji. Edycja dopisuje wersję, a przywrócenie zmienia aktywną definicję. Prywatne dane użytkowników
 nie są pokazywane w panelu. Panel usuwa tablice i treningi publiczne według reguł z sekcji
 o usuwaniu, po potwierdzeniu nieodwracalności. Pozwala też wgrać, podejrzeć lub usunąć wideo
 w nowej wersji treningu.

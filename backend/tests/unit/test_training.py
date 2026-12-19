@@ -1,3 +1,4 @@
+import hashlib
 import json
 from datetime import UTC, datetime, timedelta
 from io import BytesIO
@@ -18,6 +19,7 @@ from app.api.deps import (
     require_admin,
     require_mobile,
 )
+from app.api.workouts import _payload_hash
 from app.core.config import Settings
 from app.domain.auth import Role, User
 from app.domain.media import MediaAsset, MediaType
@@ -26,12 +28,15 @@ from app.domain.training import (
     BoardDefinition,
     Execution,
     Grip,
+    GripTechnique,
     Position,
     Shared,
     Workout,
     WorkoutDefinition,
+    WorkoutLevel,
     owner_in,
 )
+from app.infra.repositories.workouts import SqlWorkoutRepository, VersionRow, WorkoutRow
 from app.main import create_app
 from app.services.catalog import CatalogService
 from app.services.errors import (
@@ -645,6 +650,123 @@ def test_each_set_has_its_own_grips_and_both_rests():
     for invalid in ({"rest_after_set_seconds": -1}, {"grips": []}):
         with pytest.raises(ValidationError):
             WorkoutDefinition.model_validate(DEFINITION_DATA | {"sets": [SET | invalid]})
+
+
+DETAILED_SET = SET | {
+    "exercise": {"name": "Pocket repeaters", "description": "Keep the shoulders active."},
+    "technique": "HALF_CRIMP",
+    "added_load_kg": 2.5,
+}
+DETAILED_DATA = DEFINITION_DATA | {
+    "description": "Short strength block.",
+    "level": "ADVANCED",
+    "warmup_seconds": 300,
+    "sets": [DETAILED_SET, SET],
+}
+
+
+def test_plan_details_and_set_extras_default_to_unset():
+    assert (DEFINITION.description, DEFINITION.level, DEFINITION.warmup_seconds) == ("", None, 0)
+    plain = DEFINITION.sets[0]
+    assert (plain.exercise, plain.technique, plain.added_load_kg) == (None, None, None)
+    detailed = WorkoutDefinition.model_validate(DETAILED_DATA)
+    assert detailed.level is WorkoutLevel.ADVANCED
+    assert detailed.sets[0].technique is GripTechnique.HALF_CRIMP
+    assert detailed.sets[0].exercise is not None
+    assert detailed.sets[0].exercise.name == "Pocket repeaters"
+
+
+@pytest.mark.parametrize(
+    "plan",
+    [
+        {"level": "EXPERT"},
+        {"level": "beginner"},
+        {"warmup_seconds": -1},
+        {"warmup_seconds": 86401},
+        {"description": "x" * 2001},
+    ],
+)
+def test_plan_details_are_validated(plan):
+    with pytest.raises(ValidationError):
+        WorkoutDefinition.model_validate(DEFINITION_DATA | plan)
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {"technique": "PINCH"},
+        {"added_load_kg": 0},
+        {"added_load_kg": 500.5},
+        {"added_load_kg": float("nan")},
+        {"exercise": {"name": " "}},
+        {"exercise": {"name": "Hang", "description": "x" * 2001}},
+        {"exercise": {"name": "Hang", "unknown": True}},
+    ],
+)
+def test_set_extras_are_validated(extra):
+    with pytest.raises(ValidationError):
+        WorkoutDefinition.model_validate(DEFINITION_DATA | {"sets": [SET | extra]})
+
+
+def test_versions_stored_before_plan_details_still_read():
+    identity = WorkoutRow(id=uuid4(), owner_id=USER, active_version=1, created_at=NOW)
+    row = VersionRow(
+        workout_id=identity.id,
+        version=1,
+        name="Workout",
+        description="",
+        level=None,
+        warmup_seconds=0,
+        hangboard_id="board",
+        hangboard_version=1,
+        sets=[SET],
+        created_at=NOW,
+    )
+    assert row.to_workout(identity).definition == DEFINITION
+
+
+def test_unset_set_details_are_left_out_of_the_stored_document():
+    session = Mock()
+    repository = SqlWorkoutRepository(session)
+    detailed = workout().model_copy(
+        update={"definition": WorkoutDefinition.model_validate(DETAILED_DATA), "version": 2}
+    )
+    repository.add_workout(detailed)
+    stored = session.add.call_args.args[0]
+    assert isinstance(stored, VersionRow)
+    assert (stored.description, stored.level, stored.warmup_seconds) == (
+        "Short strength block.",
+        "ADVANCED",
+        300,
+    )
+    assert stored.sets[0]["technique"] == "HALF_CRIMP"
+    assert stored.sets[1].keys() == SET.keys()
+    assert stored.to_workout(WorkoutRow(active_version=2, owner_id=USER)).definition == (
+        detailed.definition
+    )
+
+
+def test_mobile_round_trips_plan_details_and_set_extras(setup):
+    body = setup.client.post("/api/v1/workouts", json=DETAILED_DATA).json()
+    assert (body["description"], body["level"], body["warmup_seconds"]) == (
+        "Short strength block.",
+        "ADVANCED",
+        300,
+    )
+    assert body["sets"][0]["exercise"] == DETAILED_SET["exercise"]
+    assert body["sets"][0]["technique"] == "HALF_CRIMP"
+    assert body["sets"][0]["added_load_kg"] == 2.5
+    assert body["sets"][1]["technique"] is None
+
+
+def test_request_fingerprint_is_unchanged_for_fields_left_at_defaults():
+    # Retries keep their Idempotency-Key across a deployment that adds optional fields.
+    before = json.dumps(DEFINITION_DATA, sort_keys=True, separators=(",", ":"))
+    expected = hashlib.sha256(before.encode("utf-8")).hexdigest()
+    explicit = DEFINITION_DATA | {"description": "", "level": None, "warmup_seconds": 0}
+    assert _payload_hash(DEFINITION) == expected
+    assert _payload_hash(WorkoutDefinition.model_validate(explicit)) == expected
+    assert _payload_hash(WorkoutDefinition.model_validate(DETAILED_DATA)) != expected
 
 
 def test_shared_scope_is_explicit_and_never_owns_private_data():
