@@ -2,9 +2,12 @@ import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/storage/preference_keys.dart';
+import '../../../core/storage/preferences_store.dart';
 import '../../../core/sync/sync_providers.dart';
 import '../../sync/application/sync_controller.dart';
 import '../../workouts/application/workouts_providers.dart';
+import '../domain/account_profile.dart';
 import '../domain/auth_gateway.dart';
 
 /// Provided by the app's composition root.
@@ -25,6 +28,15 @@ final authControllerProvider = NotifierProvider<AuthController, bool>(
   AuthController.new,
 );
 
+/// The Google profile of the signed-in account; null while signed out and
+/// for a session that started before the app stored profiles.
+final accountProfileProvider = Provider<AccountProfile?>((ref) {
+  if (!ref.watch(authControllerProvider)) return null;
+  return AccountProfile.tryDecode(
+    ref.watch(preferenceProvider(PreferenceKeys.accountProfile)).value,
+  );
+});
+
 class AuthController extends Notifier<bool> {
   @override
   bool build() {
@@ -36,16 +48,21 @@ class AuthController extends Notifier<bool> {
     return gateway.isSignedIn;
   }
 
-  /// Signs in, binds the local data to the account, then downloads data and
-  /// sends changes made while signed out. Data left by another account is
-  /// removed before anything is sent. A failed synchronization does not undo
-  /// the sign-in; it is returned instead.
+  /// Signs in, binds the local data to the account and stores its Google
+  /// profile, then downloads data and sends changes made while signed out.
+  /// Data left by another account is removed before anything is sent. A
+  /// failed synchronization does not undo the sign-in; it is returned instead.
   Future<SignInOutcome> signIn() async {
     final gateway = ref.read(authGatewayProvider);
     final removed = await ref.read(syncCoordinatorProvider).hold(() async {
-      await gateway.signInWithGoogle();
+      final profile = await gateway.signInWithGoogle();
       try {
-        return await _bind(gateway.accountId);
+        final removed = await _bind(gateway.accountId);
+        // After binding, which removes another account's profile with its data.
+        await ref
+            .read(preferencesStoreProvider)
+            .set(PreferenceKeys.accountProfile, profile.encode());
+        return removed;
       } catch (_) {
         // Unbound data must not be sent to this account later.
         await gateway.signOut();

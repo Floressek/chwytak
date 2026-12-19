@@ -6,6 +6,7 @@ import '../../../core/errors/user_message.dart';
 import '../../../core/sync/sync_operation.dart';
 import '../../../core/sync/sync_providers.dart';
 import '../../auth/application/auth_controller.dart';
+import '../../auth/presentation/account_avatar.dart';
 import '../../history/application/history_providers.dart';
 import '../../sync/application/sync_controller.dart';
 import '../../workouts/application/workouts_providers.dart';
@@ -238,6 +239,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   @override
   Widget build(BuildContext context) {
     final signedIn = ref.watch(authControllerProvider);
+    final profile = ref.watch(accountProfileProvider);
     final refreshing = ref.watch(syncControllerProvider);
     final themeMode = ref.watch(themeModeProvider);
     final status = ref.watch(syncStatusProvider).value ?? const SyncStatus();
@@ -255,16 +257,10 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
               padding: const EdgeInsets.all(18),
               child: Row(
                 children: [
-                  CircleAvatar(
+                  AccountAvatar(
+                    profile: profile,
                     radius: 28,
-                    backgroundColor: Theme.of(context)
-                        .colorScheme
-                        .primaryContainer,
-                    child: Icon(
-                      Icons.person_rounded,
-                      size: 29,
-                      color: Theme.of(context).colorScheme.onPrimaryContainer,
-                    ),
+                    fallback: const Icon(Icons.person_rounded, size: 29),
                   ),
                   const SizedBox(width: 14),
                   Expanded(
@@ -272,11 +268,17 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          signedIn ? 'Konto Google' : 'Tryb lokalny',
+                          signedIn
+                              ? profile?.label ?? 'Konto Google'
+                              : 'Tryb lokalny',
                           style: Theme.of(context).textTheme.titleMedium,
                         ),
                         Text(
-                          signedIn ? 'Zalogowano do Chwytaka' : 'Plany i historia są na tym urządzeniu. Zaloguj się, by je synchronizować.',
+                          !signedIn
+                              ? 'Plany i historia są na tym urządzeniu. Zaloguj się, by je synchronizować.'
+                              : profile?.displayName != null
+                              ? profile!.email
+                              : 'Zalogowano do Chwytaka',
                           style: Theme.of(context).textTheme.bodySmall,
                         ),
                       ],

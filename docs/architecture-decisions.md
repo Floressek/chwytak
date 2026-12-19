@@ -276,8 +276,8 @@ odświeżenie, bo backend zużywa refresh token przy pierwszym użyciu. Start be
 sesję kończy dopiero odrzucenie refresh tokenu przez backend (401 lub 422).
 
 Wylogowanie unieważnia refresh token na backendzie, jeśli jest połączenie, zawsze usuwa go
-z bezpiecznego magazynu i w jednej transakcji czyści dane użytkownika: prywatne plany, historię, sesje, szkice, kolejkę, ulubione
-i ostatnio wybrany plan. Zostają ustawienia urządzenia (motyw, dźwięk, wybrana tablica) oraz
+z bezpiecznego magazynu i w jednej transakcji czyści dane użytkownika: prywatne plany, historię, sesje, szkice, kolejkę, ulubione,
+ostatnio wybrany plan i profil Google. Zostają ustawienia urządzenia (motyw, dźwięk, wybrana tablica) oraz
 publiczny cache tablic i planów wspólnych. Gdy kolejka zawiera niewysłane zmiany, aplikacja przed
 wylogowaniem pyta, czy je zsynchronizować, porzucić, czy anulować wylogowanie. Plany utworzone
 lokalnie przed pierwszym logowaniem trafiają na konto, na które użytkownik się zaloguje.
@@ -293,6 +293,13 @@ starcie z zapisaną sesją, o ile token dostępu udało się pobrać. Dane bez p
 przed pierwszym logowaniem albo po wylogowaniu) trafiają na konto, które zaloguje się jako
 pierwsze. Jeśli przypisania nie da się zapisać, przy logowaniu ani przy starcie, aplikacja kończy
 sesję, zamiast wysyłać dane bez przypisania.
+
+Po zalogowaniu aplikacja zapisuje nazwę, e-mail i adres zdjęcia wybranego konta Google, które
+zwraca `google_sign_in`, i pokazuje je w profilu oraz na ekranie startowym. Profil jest danymi
+konta na urządzeniu: zapisuje się po przypisaniu danych i znika przy wylogowaniu. Backend go nie
+dostaje i nadal zna konto tylko po `sub`. Przywrócona sesja nie pyta Google ponownie, więc zmiana
+nazwy lub zdjęcia pojawia się po kolejnym logowaniu, a sesja sprzed zapisywania profilu pokazuje
+„Konto Google”. Zdjęcie pobiera się z adresu Google; bez sieci widać pierwszą literę nazwy.
 
 ### Uruchamianie lokalne i Railway
 

@@ -11,6 +11,7 @@ import '../../../core/utils/formatters.dart';
 import '../../../core/widgets/section_header.dart';
 import '../../../core/widgets/training_ui.dart';
 import '../../auth/application/auth_controller.dart';
+import '../../auth/presentation/account_avatar.dart';
 import '../../boards/application/boards_providers.dart';
 import '../../boards/domain/board.dart';
 import '../../boards/domain/board_repository.dart';
@@ -46,7 +47,8 @@ class HomeScreen extends ConsumerWidget {
         ? interrupted
         : last ?? plans.where((w) => w.boardId == selected?.id).firstOrNull;
     final theme = Theme.of(context);
-    final status = signedIn ? 'Konto Google' : 'Tryb lokalny';
+    final profile = ref.watch(accountProfileProvider);
+    final status = signedIn ? profile?.label ?? 'Konto Google' : 'Tryb lokalny';
 
     return Scaffold(
       body: SafeArea(
@@ -106,12 +108,14 @@ class HomeScreen extends ConsumerWidget {
                 IconButton(
                   tooltip: '$status • Profil',
                   onPressed: () => context.go(AppRoutes.profile),
-                  icon: Icon(
-                    signedIn
-                        ? Icons.person_rounded
-                        : Icons.account_circle_outlined,
-                    size: 28,
-                  ),
+                  icon: profile != null
+                      ? AccountAvatar(profile: profile, radius: 14)
+                      : Icon(
+                          signedIn
+                              ? Icons.person_rounded
+                              : Icons.account_circle_outlined,
+                          size: 28,
+                        ),
                 ),
               ],
             ),

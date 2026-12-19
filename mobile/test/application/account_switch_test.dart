@@ -9,6 +9,7 @@ import 'package:chwytak/core/storage/preferences_store.dart';
 import 'package:chwytak/core/sync/outbox_dao.dart';
 import 'package:chwytak/core/sync/sync_providers.dart';
 import 'package:chwytak/features/auth/application/auth_controller.dart';
+import 'package:chwytak/features/auth/domain/account_profile.dart';
 import 'package:chwytak/features/history/application/history_providers.dart';
 import 'package:chwytak/features/history/domain/workout_execution.dart';
 import 'package:chwytak/features/workouts/application/workouts_providers.dart';
@@ -24,9 +25,10 @@ class _SlowGateway extends ApiAuthGateway {
   _SlowGateway(super.api);
 
   @override
-  Future<void> signInWithGoogle() async {
-    await super.signInWithGoogle();
+  Future<AccountProfile> signInWithGoogle() async {
+    final profile = await super.signInWithGoogle();
     await Future<void>.delayed(const Duration(milliseconds: 30));
+    return profile;
   }
 }
 

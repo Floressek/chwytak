@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:chwytak/core/database/app_database.dart';
 import 'package:chwytak/core/network/mobile_api_client.dart';
 import 'package:chwytak/core/network/token_store.dart';
+import 'package:chwytak/features/auth/domain/account_profile.dart';
 import 'package:chwytak/features/auth/domain/auth_gateway.dart';
 import 'package:dio/dio.dart';
 import 'package:drift/drift.dart';
@@ -101,6 +102,13 @@ class ApiAuthGateway implements AuthGateway {
 
   final MobileApiClient api;
 
+  /// The Google account the next sign-in picks.
+  AccountProfile profile = AccountProfile(
+    email: 'climber@example.com',
+    displayName: 'Ada Climber',
+    photoUrl: 'https://example.com/ada.png',
+  );
+
   @override
   bool get isSignedIn => api.isAuthenticated;
 
@@ -117,7 +125,10 @@ class ApiAuthGateway implements AuthGateway {
   }
 
   @override
-  Future<void> signInWithGoogle() => api.exchangeGoogleToken('google-token');
+  Future<AccountProfile> signInWithGoogle() async {
+    await api.exchangeGoogleToken('google-token');
+    return profile;
+  }
 
   @override
   Future<bool> signOut() => api.signOut();

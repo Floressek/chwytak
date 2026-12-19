@@ -9,6 +9,7 @@ import 'package:chwytak/core/sync/sync_providers.dart';
 import 'package:chwytak/core/theme/app_colors.dart';
 import 'package:chwytak/core/theme/app_theme.dart';
 import 'package:chwytak/core/utils/formatters.dart';
+import 'package:chwytak/features/auth/domain/account_profile.dart';
 import 'package:chwytak/features/boards/data/drift_board_repository.dart';
 import 'package:chwytak/features/boards/domain/board_catalog.dart';
 import 'package:chwytak/features/boards/widgets/board_map.dart';
@@ -61,6 +62,9 @@ class _Device {
   /// A session to store before the app opens.
   WorkoutSession? initialSession;
 
+  /// The Google profile a previous sign-in stored.
+  AccountProfile? storedProfile;
+
   Future<void> prepare() async {
     if (_prepared) return;
     _prepared = true;
@@ -81,6 +85,10 @@ class _Device {
         );
     if (initialSession case final session?) {
       await DriftSessionRepository(db).save(session);
+    }
+    if (storedProfile case final profile?) {
+      await PreferencesStore(db)
+          .set(PreferenceKeys.accountProfile, profile.encode());
     }
     if (signedIn) {
       await api.initialize();
@@ -682,10 +690,16 @@ void main() {
   testWidgets('signing out warns about unsent changes and clears the account', (
     tester,
   ) async {
-    final device = _Device(signedIn: true);
+    final device = _Device(signedIn: true)
+      ..storedProfile = AccountProfile(
+        email: 'climber@example.com',
+        displayName: 'Ada Climber',
+      );
     device.backend.on('POST /auth/logout', (_) => const FakeResponse(204));
     await _open(tester, device: device);
     await _tap(tester, 'Profil');
+    expect(find.text('Ada Climber'), findsOneWidget);
+    expect(find.text('climber@example.com'), findsOneWidget);
     await _tap(tester, 'Wyloguj się');
     expect(find.text('Niewysłane zmiany'), findsOneWidget);
     await _tap(tester, 'Anuluj');
@@ -700,6 +714,9 @@ void main() {
       findsOneWidget,
     );
     expect(find.text('Zaloguj przez Google'), findsOneWidget);
+    // Signing out left the list scrolled past the account card.
+    expect(find.text('Tryb lokalny', skipOffstage: false), findsOneWidget);
+    expect(find.text('Ada Climber', skipOffstage: false), findsNothing);
     expect(await device.hasPlan('mine'), isFalse);
     expect(device.backend.calls, contains('POST /auth/logout'));
     await tester.pumpWidget(const SizedBox());

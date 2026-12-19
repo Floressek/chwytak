@@ -106,6 +106,7 @@ Future<void> warmUp(ProviderContainer container) async {
       PreferenceKeys.selectedBoardId,
       PreferenceKeys.lastWorkoutId,
       PreferenceKeys.themeMode,
+      PreferenceKeys.accountProfile,
     ])
       first(preferenceProvider(key), preferenceProvider(key).future),
   ]);

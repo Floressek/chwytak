@@ -5,6 +5,7 @@ import 'package:google_sign_in/google_sign_in.dart';
 import '../../../core/config/app_config.dart';
 import '../../../core/errors/user_message.dart';
 import '../../../core/network/mobile_api_client.dart';
+import '../domain/account_profile.dart';
 import '../domain/auth_gateway.dart';
 
 class GoogleAuthGateway implements AuthGateway {
@@ -44,7 +45,7 @@ class GoogleAuthGateway implements AuthGateway {
   }
 
   @override
-  Future<void> signInWithGoogle() async {
+  Future<AccountProfile> signInWithGoogle() async {
     if (AppConfig.googleServerClientId.isEmpty) {
       throw const SignInFailure(SignInFailureKind.notConfigured);
     }
@@ -52,9 +53,10 @@ class GoogleAuthGateway implements AuthGateway {
     if (!_googleSignIn.supportsAuthenticate()) {
       throw const SignInFailure(SignInFailureKind.unsupportedPlatform);
     }
+    final GoogleSignInAccount account;
     final String idToken;
     try {
-      final account = await _googleSignIn.authenticate();
+      account = await _googleSignIn.authenticate();
       final token = account.authentication.idToken;
       // Google returns no ID token without a valid Web client ID.
       if (token == null || token.isEmpty) {
@@ -83,6 +85,11 @@ class GoogleAuthGateway implements AuthGateway {
       }
       rethrow;
     }
+    return AccountProfile(
+      email: account.email,
+      displayName: account.displayName,
+      photoUrl: account.photoUrl,
+    );
   }
 
   @override
