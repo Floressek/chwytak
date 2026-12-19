@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/config/app_config.dart';
+import '../../../core/errors/user_message.dart';
 import '../../../core/sync/sync_operation.dart';
 import '../../../core/sync/sync_providers.dart';
 import '../../auth/application/auth_controller.dart';
@@ -37,27 +38,20 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
 
   Future<void> _startGoogleLogin() async {
     try {
-      await ref.read(authControllerProvider.notifier).signIn();
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Zalogowano. Katalog i treningi zostały odświeżone.'),
-          ),
-        );
-      }
+      final outcome = await ref.read(authControllerProvider.notifier).signIn();
+      final syncError = outcome.syncError;
+      _showMessage(
+        [
+          if (syncError == null)
+            'Zalogowano. Katalog i treningi zostały odświeżone.'
+          else
+            'Zalogowano. ${userMessage(syncError)}',
+          if (outcome.removedOtherAccount)
+            'Dane poprzedniego konta usunięto z tego urządzenia.',
+        ].join(' '),
+      );
     } catch (error) {
-      if (mounted) {
-        final signedIn = ref.read(authControllerProvider);
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              signedIn
-                  ? 'Zalogowano, ale nie udało się pobrać wszystkich danych: $error'
-                  : 'Logowanie nie powiodło się: $error',
-            ),
-          ),
-        );
-      }
+      _showMessage('Nie udało się zalogować. ${userMessage(error)}');
     }
   }
 
@@ -130,11 +124,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                   'z tego urządzenia.',
       );
     } catch (error) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Nie udało się wylogować: $error')),
-        );
-      }
+      _showMessage('Nie udało się wylogować. ${userMessage(error)}');
     }
   }
 
@@ -148,11 +138,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
         );
       }
     } catch (error) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Synchronizacja nie powiodła się: $error')),
-        );
-      }
+      _showMessage(userMessage(error));
     } finally {
       if (mounted) setState(() => _syncing = false);
     }
@@ -209,11 +195,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
         );
       }
     } catch (error) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Nie udało się rozwiązać konfliktu: $error')),
-        );
-      }
+      _showMessage('Nie udało się rozwiązać konfliktu. ${userMessage(error)}');
     } finally {
       if (mounted) setState(() => _resolvingConflicts = false);
     }
@@ -249,7 +231,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     try {
       await (retry ? sync.retryFailed() : sync.discardFailed());
     } catch (error) {
-      _showMessage('Nie udało się wysłać zmian: $error');
+      _showMessage('Nie udało się wysłać zmian. ${userMessage(error)}');
     }
   }
 

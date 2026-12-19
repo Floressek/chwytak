@@ -20,10 +20,10 @@ import 'package:chwytak/features/workouts/data/drift_workout_repository.dart';
 import 'package:chwytak/features/workouts/data/workout_plan_rows.dart';
 import 'package:chwytak/features/workouts/data/workout_plans_dao.dart';
 import 'package:chwytak/features/workouts/domain/hold_assignment.dart';
+import 'package:chwytak/features/workouts/domain/training_effects.dart';
 import 'package:chwytak/features/workouts/domain/workout_catalog.dart';
 import 'package:chwytak/features/workouts/domain/workout_session.dart';
 import 'package:chwytak/features/workouts/presentation/hand_picker.dart';
-import 'package:chwytak/features/workouts/presentation/training_signals.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:intl/date_symbol_data_local.dart';
@@ -31,7 +31,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../support/fakes.dart';
 
-class _Signals extends Fake implements TrainingSignals {
+class _Signals implements TrainingEffects {
   bool awake = false;
   final cues = <TrainingCue>[];
   @override
@@ -40,6 +40,8 @@ class _Signals extends Fake implements TrainingSignals {
   void keepAwake(bool enabled) => awake = enabled;
   @override
   void play(TrainingCue cue) => cues.add(cue);
+  @override
+  void vibrate({required bool strong}) {}
 }
 
 /// One phone: an in-memory database with the bundled boards and plans, one
@@ -122,6 +124,7 @@ Future<_Device> _open(
   tester.view.physicalSize = Size(narrow ? 320 : 410, 800);
   addTearDown(tester.view.reset);
   final current = device ?? _Device();
+  final effects = signals ?? _Signals();
   // Real time: seeding and signing in await I/O the fake clock never runs.
   await tester.runAsync(current.prepare);
   await tester.pumpWidget(
@@ -132,9 +135,9 @@ Future<_Device> _open(
           database: current.db,
           api: current.api,
           auth: ApiAuthGateway(current.api),
+          trainingEffects: () => effects,
         ),
         connectivityProvider.overrideWithValue(null),
-        trainingSignalsProvider.overrideWithValue(signals ?? _Signals()),
       ],
       child: Consumer(
         builder: (context, ref, _) => MaterialApp.router(
@@ -419,6 +422,42 @@ void main() {
     await tester.pump();
     expect(tester.takeException(), isNull);
     expect(find.text('2 serie · 5 powt. · 7 s zwisu'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('one set can be set up and copied to the other sets', (
+    tester,
+  ) async {
+    final device = await _open(tester);
+    await _tap(tester, 'Treningi');
+    await _tap(tester, 'Moje');
+    await _tap(tester, 'Testowy plan');
+    await tester.tap(find.byTooltip('Edytuj'));
+    await tester.pumpAndSettle();
+    await _tap(tester, initialWorkouts.first.exercises.first.name);
+    await _tap(tester, 'Różne chwyty w seriach');
+    final second = find.textContaining('Seria 2 ·');
+    await tester.ensureVisible(second);
+    await tester.pumpAndSettle();
+    await tester.tap(second);
+    await tester.pumpAndSettle();
+    final load = find.widgetWithText(
+      TextFormField,
+      'Dodatkowe obciążenie w tej serii (kg)',
+    );
+    await tester.ensureVisible(load);
+    await tester.enterText(load, '2,5');
+    await tester.pump();
+    await _tap(tester, 'Skopiuj ustawienia do pozostałych serii');
+    expect(tester.takeException(), isNull);
+    await tester.tap(find.text('Zapisz plan'));
+    await tester.pumpAndSettle();
+
+    final row = await WorkoutPlansDao(device.db).byId('mine');
+    final exercise = decodePlan(row!).exercises.first;
+    expect(exercise.loadKgBySet, [2.5, 2.5]);
+    expect(exercise.holdIdsBySet, hasLength(exercise.sets));
+    expect(exercise.holdIdsBySet!.first, hasLength(2));
     await tester.pumpWidget(const SizedBox());
   });
 

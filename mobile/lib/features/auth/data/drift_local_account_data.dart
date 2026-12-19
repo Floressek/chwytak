@@ -1,4 +1,5 @@
 import '../../../core/database/app_database.dart';
+import '../../../core/storage/preference_keys.dart';
 import '../../../core/storage/preferences_store.dart';
 import '../../../core/sync/outbox_dao.dart';
 import '../../history/data/executions_dao.dart';
@@ -10,6 +11,16 @@ class DriftLocalAccountData implements LocalAccountData {
   DriftLocalAccountData(this._db);
 
   final AppDatabase _db;
+
+  @override
+  Future<bool> bindTo(String accountId) => _db.transaction(() async {
+    final preferences = PreferencesStore(_db);
+    final bound = await preferences.get(PreferenceKeys.accountId);
+    if (bound == accountId) return false;
+    if (bound != null) await clear();
+    await preferences.set(PreferenceKeys.accountId, accountId);
+    return bound != null;
+  });
 
   @override
   Future<void> clear() => _db.transaction(() async {

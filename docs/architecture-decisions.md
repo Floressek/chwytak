@@ -223,6 +223,23 @@ Kontrolery funkcji tylko zapisują. Przed pierwszą klatką aplikacja zasila baz
 i czeka na pierwsze wartości strumieni. Modele i ich serializację JSON generują `freezed`
 i `json_serializable`.
 
+Ekrany z dłuższym stanem mają kontroler w `application`: trening prowadzi `RunnerController`,
+a edycję planu `WorkoutEditorController`. Oba są providerami `autoDispose.family` dla jednego
+planu. Widget zostawia sobie tylko to, co dotyczy samego widoku: timer odświeżania, obserwację
+cyklu życia aplikacji, okna dialogowe i stan pól tekstowych. Czas daje `clockProvider`, a dźwięk,
+blokadę wygaszania ekranu i wibracje interfejs `TrainingEffects` z `domain`, więc oba kontrolery
+da się testować bez widgetów. Szkic planu (`WorkoutDraft`) jest niemutowalnym modelem
+w `domain`. Liczby trzyma jako wpisany tekst, żeby niedokończone wpisy przetrwały do zapisu,
+a walidacja zwraca pierwszy problem (`DraftIssue`) zamiast komunikatu. Edytor zapisuje szkic
+chwilę po każdej zmianie i przy zamknięciu. Zapis planu usuwa szkic, a szkicu w nieznanym
+formacie aplikacja nie przywraca.
+
+Interfejs pokazuje błędy tylko przez `userMessage` z `core/errors`. Komunikat wynika z typu
+błędu i statusu HTTP i nigdy nie zawiera treści wyjątku ani odpowiedzi serwera, która może być
+po angielsku, techniczna albo zawierać prywatne dane. Funkcje zgłaszają typowane błędy
+(`SignInFailure`, `PartialSyncFailure`) zamiast `StateError` z gotowym tekstem. Regułę sprawdza
+`mobile/test/architecture_test.dart`.
+
 Lokalna baza Drift jest pamięcią podręczną i kolejką zmian offline. Do pierwszego publicznego
 wydania aplikacji zmiana schematu może odtworzyć bazę od zera zamiast migrować dane. Kolejka
 synchronizacji przechowuje typ encji, jej identyfikator, operację i status w osobnych,
@@ -250,6 +267,18 @@ i ostatnio wybrany plan. Zostają ustawienia urządzenia (motyw, dźwięk, wybra
 publiczny cache tablic i planów wspólnych. Gdy kolejka zawiera niewysłane zmiany, aplikacja przed
 wylogowaniem pyta, czy je zsynchronizować, porzucić, czy anulować wylogowanie. Plany utworzone
 lokalnie przed pierwszym logowaniem trafiają na konto, na które użytkownik się zaloguje.
+
+Lokalne dane są przypisane do konta. Aplikacja odczytuje identyfikator użytkownika (`sub`)
+z tokenu dostępu bez sprawdzania podpisu, bo token przychodzi prosto z backendu przez TLS i służy
+tylko do rozróżnienia danych na urządzeniu. Zapisuje go razem z danymi użytkownika, więc
+wylogowanie usuwa też przypisanie. Gdy sesja wygaśnie bez wylogowania i zaloguje się inne konto,
+aplikacja w jednej transakcji usuwa dane poprzedniego konta, zanim cokolwiek wyśle, i informuje
+o tym w komunikacie po zalogowaniu. Na czas logowania kolejka synchronizacji jest wstrzymana,
+żeby nie wysłać danych na nowe konto przed tym sprawdzeniem. To samo sprawdzenie wykonuje się przy
+starcie z zapisaną sesją, o ile token dostępu udało się pobrać. Dane bez przypisania (utworzone
+przed pierwszym logowaniem albo po wylogowaniu) trafiają na konto, które zaloguje się jako
+pierwsze. Jeśli przypisania nie da się zapisać, przy logowaniu ani przy starcie, aplikacja kończy
+sesję, zamiast wysyłać dane bez przypisania.
 
 ### Uruchamianie lokalne i Railway
 

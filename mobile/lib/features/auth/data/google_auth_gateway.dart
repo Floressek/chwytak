@@ -1,6 +1,9 @@
+import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 
 import '../../../core/config/app_config.dart';
+import '../../../core/errors/user_message.dart';
 import '../../../core/network/mobile_api_client.dart';
 import '../domain/auth_gateway.dart';
 
@@ -14,6 +17,9 @@ class GoogleAuthGateway implements AuthGateway {
 
   @override
   bool get isSignedIn => _api.isAuthenticated;
+
+  @override
+  String? get accountId => _api.accountId;
 
   @override
   Stream<bool> get sessionChanges => _api.sessionChanges;
@@ -40,58 +46,42 @@ class GoogleAuthGateway implements AuthGateway {
   @override
   Future<void> signInWithGoogle() async {
     if (AppConfig.googleServerClientId.isEmpty) {
-      throw StateError(
-        'Brak GOOGLE_SERVER_CLIENT_ID. Ustaw Web OAuth Client ID z Google Cloud '
-        'i użyj tej samej wartości w konfiguracji backendu jako GOOGLE_CLIENT_ID.',
-      );
+      throw const SignInFailure(SignInFailureKind.notConfigured);
     }
     await initialize();
     if (!_googleSignIn.supportsAuthenticate()) {
-      throw StateError(
-        'Ta platforma nie obsługuje logowania Google przez przycisk aplikacji.',
-      );
+      throw const SignInFailure(SignInFailureKind.unsupportedPlatform);
     }
-
+    final String idToken;
     try {
       final account = await _googleSignIn.authenticate();
-      final idToken = account.authentication.idToken;
-      if (idToken == null || idToken.isEmpty) {
-        throw StateError(
-          'Google nie zwrócił ID tokenu. Sprawdź Web OAuth Client ID oraz konfigurację SHA-1 aplikacji Android.',
-        );
+      final token = account.authentication.idToken;
+      // Google returns no ID token without a valid Web client ID.
+      if (token == null || token.isEmpty) {
+        throw const SignInFailure(SignInFailureKind.misconfigured);
       }
-      try {
-        await _api.exchangeGoogleToken(idToken);
-      } catch (error) {
-        throw StateError(
-          _api.decodeError(error) ??
-              'Backend nie zaakceptował logowania Google: $error',
-        );
-      }
+      idToken = token;
     } on GoogleSignInException catch (error) {
-      final details = error.description;
-      switch (error.code) {
-        case GoogleSignInExceptionCode.canceled:
-          throw StateError(
-            'Logowanie Google zostało anulowane lub przerwane. Jeśli problem występuje po wybraniu konta, sprawdź Web Client ID, nazwę pakietu i SHA-1 certyfikatu Android.',
-          );
-        case GoogleSignInExceptionCode.clientConfigurationError:
-          throw StateError(
-            'Nieprawidłowa konfiguracja Google OAuth. Sprawdź Client ID, nazwę pakietu i SHA-1.',
-          );
-        case GoogleSignInExceptionCode.providerConfigurationError:
-          throw StateError(
-            'Google Sign-In nie jest poprawnie skonfigurowany dla tej aplikacji. Sprawdź OAuth Client Android i Web.',
-          );
-        case GoogleSignInExceptionCode.uiUnavailable:
-          throw StateError(
-            'Nie można otworzyć okna logowania Google na tym urządzeniu.',
-          );
-        default:
-          throw StateError(
-            'Logowanie Google nie powiodło się${details == null || details.isEmpty ? '' : ': $details'}',
-          );
+      // The code helps diagnose the OAuth setup; it holds no account data.
+      debugPrint('Google sign-in failed: ${error.code.name}');
+      throw SignInFailure(switch (error.code) {
+        GoogleSignInExceptionCode.canceled => SignInFailureKind.cancelled,
+        GoogleSignInExceptionCode.clientConfigurationError ||
+        GoogleSignInExceptionCode.providerConfigurationError =>
+          SignInFailureKind.misconfigured,
+        GoogleSignInExceptionCode.uiUnavailable =>
+          SignInFailureKind.unavailable,
+        _ => SignInFailureKind.unknown,
+      });
+    }
+    try {
+      await _api.exchangeGoogleToken(idToken);
+    } on DioException catch (error) {
+      // The backend checks the token's audience against its client ID.
+      if (error.response?.statusCode == 401) {
+        throw const SignInFailure(SignInFailureKind.misconfigured);
       }
+      rethrow;
     }
   }
 

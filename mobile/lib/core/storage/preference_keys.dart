@@ -9,6 +9,7 @@ class PreferenceKeys {
   static const trainingSound = 'training.sound';
 
   // One account's data, removed when the user signs out.
+  static const accountId = 'account_id';
   static const lastWorkoutId = 'last_workout_id';
   static const favoriteWorkouts = 'favorite_workouts';
   static const workoutEditorDraftPrefix = 'workout_editor_draft:';
@@ -18,5 +19,5 @@ class PreferenceKeys {
       '$workoutEditorDraftPrefix${workoutId ?? 'new'}';
 
   /// Exact keys of account data; drafts are matched by their prefix.
-  static const userScoped = [lastWorkoutId, favoriteWorkouts];
+  static const userScoped = [accountId, lastWorkoutId, favoriteWorkouts];
 }

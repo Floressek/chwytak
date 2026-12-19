@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/errors/user_message.dart';
 import '../../../core/network/mobile_api_client.dart';
 import '../../../core/sync/sync_providers.dart';
 import '../../boards/application/boards_providers.dart';
@@ -17,15 +18,16 @@ class SyncController extends Notifier<bool> {
   bool build() => false;
 
   /// Refreshes boards, plans and history, then sends queued changes. Whatever
-  /// succeeds is stored; afterwards a [StateError] lists what failed.
+  /// succeeds is stored; afterwards a [PartialSyncFailure] names what failed.
   Future<void> synchronize() async {
     final api = ref.read(mobileApiClientProvider);
     if (!api.isAuthenticated || state) return;
     state = true;
-    final problems = <String>[];
-    void collect(String resource, List<Object> errors) => problems.addAll(
-      errors.map((error) => '$resource: ${api.decodeError(error) ?? error}'),
-    );
+    final failures = <String, Object>{};
+    void collect(String part, List<Object> errors) {
+      if (errors.isNotEmpty) failures.putIfAbsent(part, () => errors.first);
+    }
+
     try {
       collect(
         'chwytotablice',
@@ -48,12 +50,7 @@ class SyncController extends Notifier<bool> {
     } finally {
       if (ref.mounted) state = false;
     }
-    if (problems.isNotEmpty) {
-      throw StateError(
-        'Częściowa synchronizacja. Dane, które udało się pobrać, zostały zapisane. '
-        'Problemy: ${problems.join(' | ')}',
-      );
-    }
+    if (failures.isNotEmpty) throw PartialSyncFailure(failures);
   }
 
   /// Gives operations the API rejected another try.

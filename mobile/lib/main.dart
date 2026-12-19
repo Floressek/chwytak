@@ -8,6 +8,7 @@ import 'app/chwytak_app.dart';
 import 'app/composition.dart';
 import 'core/database/app_database.dart';
 import 'core/network/mobile_api_client.dart';
+import 'features/auth/application/auth_controller.dart';
 import 'features/auth/data/google_auth_gateway.dart';
 import 'features/sync/application/sync_controller.dart';
 
@@ -23,6 +24,7 @@ Future<void> main() async {
   );
   await warmUp(container);
   if (signedIn) {
+    await container.read(authControllerProvider.notifier).bindRestoredSession();
     // Startup must not wait for the network; partial failures are retried
     // by the next synchronization.
     unawaited(

@@ -26,6 +26,22 @@ void main() {
     expect(imports['main.dart'], contains('app/chwytak_app.dart'));
   });
 
+  test('the ui shows errors only through userMessage', () {
+    // Raw error text may be English, technical or carry server data.
+    final rawError = RegExp(
+      r'\$\{?(error|e|err|exception)\b(?!\.runtimeType)|'
+      r'\b(error|e)\.toString\(\)',
+    );
+    final offenders = [
+      for (final file in Directory('lib').listSync(recursive: true))
+        if (file is File &&
+            _isUi(file.path.replaceAll(r'\', '/').substring('lib/'.length)) &&
+            rawError.hasMatch(file.readAsStringSync()))
+          file.path,
+    ];
+    expect(offenders, isEmpty);
+  });
+
   test('layer rules hold apart from the known violations', () {
     final violations = <String>{
       for (final MapEntry(key: source, value: targets) in imports.entries)

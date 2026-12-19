@@ -1,31 +1,24 @@
 import 'dart:async';
 import 'dart:math' show max;
 
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:uuid/uuid.dart';
 
+import '../../../core/errors/user_message.dart';
 import '../../../core/routing/app_routes.dart';
-import '../../../core/storage/preference_keys.dart';
-import '../../../core/storage/preferences_store.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../core/widgets/training_ui.dart';
 import '../../boards/application/boards_providers.dart';
 import '../../boards/domain/board_repository.dart';
 import '../../boards/widgets/board_map.dart';
-import '../../history/application/history_providers.dart';
 import '../../media/presentation/workout_video_player.dart';
+import '../application/runner_controller.dart';
 import '../application/workouts_providers.dart';
-import '../domain/session_repository.dart';
-import '../domain/workout.dart';
 import '../domain/workout_engine.dart';
 import '../domain/workout_repository.dart';
-import '../domain/workout_rules.dart';
 import '../domain/workout_session.dart';
-import 'training_signals.dart';
 import 'workout_labels.dart';
 
 /// Interactive workout runner. The countdown is driven by absolute phase
@@ -46,281 +39,54 @@ class WorkoutRunnerScreen extends ConsumerStatefulWidget {
 
 class _WorkoutRunnerScreenState extends ConsumerState<WorkoutRunnerScreen>
     with WidgetsBindingObserver {
-  late final SessionRepository _sessions;
-  late final PreferencesStore _preferences;
-  late final TrainingSignals _signals;
-  bool _sound = true;
-  bool _backgrounded = false;
-  WorkoutSession? _session;
+  late final RunnerKey _key = (
+    workoutId: widget.workoutId,
+    resumeSessionId: widget.resumeSessionId,
+  );
   Timer? _ticker;
-  int _remainingSeconds = 0;
-  bool _loading = true;
-  bool _savingCompletion = false;
-  bool _persisting = false;
-  WorkoutSession? _pendingSessionSave;
+
+  RunnerController get _runner =>
+      ref.read(runnerControllerProvider(_key).notifier);
 
   @override
   void initState() {
     super.initState();
-    _sessions = ref.read(sessionRepositoryProvider);
-    _preferences = ref.read(preferencesStoreProvider);
-    _signals = ref.read(trainingSignalsProvider)..prepare();
     WidgetsBinding.instance.addObserver(this);
     _ticker = Timer.periodic(
       const Duration(milliseconds: 250),
-      (_) => _onTick(),
+      (_) => _runner.tick(),
     );
-    Future<void>.microtask(_loadOrStartSession);
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) _backgrounded = false;
+    if (state == AppLifecycleState.resumed) _runner.foregrounded();
     if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.hidden ||
         state == AppLifecycleState.detached) {
-      _backgrounded = true;
-      _pauseForBackground();
+      unawaited(_runner.backgrounded());
     }
   }
 
-  Future<void> _loadOrStartSession() async {
-    final workout = _plan();
-    if (workout == null || workout.exercises.isEmpty) {
-      if (mounted) setState(() => _loading = false);
-      return;
-    }
-
-    _sound = await _preferences.get(PreferenceKeys.trainingSound) != 'off';
-    final last = await _sessions.getLast();
+  void _showMessage(String message) {
     if (!mounted) return;
-    if (last == null ||
-        last.status == SessionStatus.recorded ||
-        !sessionFitsPlan(last, workout)) {
-      setState(() => _loading = false);
-      return;
-    }
-
-    final now = DateTime.now().toUtc();
-    var session = WorkoutEngine.reconcile(
-      session: last,
-      template: workout,
-      now: now,
-    );
-    if (_backgrounded) {
-      session = WorkoutEngine.pause(session, now);
-    } else if (session.id == widget.resumeSessionId && session.isPaused) {
-      session = WorkoutEngine.resume(session, now);
-    }
-    _loading = false;
-    _updateTimer(session, WorkoutEngine.remainingSeconds(session, now));
-    if (session != last) await _persist(session);
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message)));
   }
 
-  void _updateTimer(
-    WorkoutSession session,
-    int remaining, {
-    bool entering = false,
-    bool signal = false,
-  }) {
-    setState(() {
-      _session = session;
-      _remainingSeconds = remaining;
-    });
-    _signals.keepAwake(
-      !session.isPaused && session.phase != WorkoutPhase.completed,
-    );
-    if (_sound && signal && !session.isPaused) {
-      final cue = trainingCue(session.phase, remaining, entering: entering);
-      if (cue != null) _signals.play(cue);
-    }
-  }
-
-  Future<void> _extendRest() async {
-    final current = _session;
-    if (current == null) return;
-    final now = DateTime.now().toUtc();
-    final updated = WorkoutEngine.extendRest(current, now);
-    if (current == updated) return;
-    _updateTimer(updated, WorkoutEngine.remainingSeconds(updated, now));
-    await _persist(updated);
-  }
-
-  Widget _soundButton() => IconButton(
-    tooltip: _sound ? 'Wycisz sygnały' : 'Włącz sygnały',
-    icon: Icon(_sound ? Icons.volume_up_rounded : Icons.volume_off_rounded),
+  Widget _soundButton(bool sound) => IconButton(
+    tooltip: sound ? 'Wycisz sygnały' : 'Włącz sygnały',
+    icon: Icon(sound ? Icons.volume_up_rounded : Icons.volume_off_rounded),
     onPressed: () async {
-      setState(() => _sound = !_sound);
       try {
-        await _preferences.set(
-          PreferenceKeys.trainingSound,
-          _sound ? 'on' : 'off',
-        );
+        await _runner.toggleSound();
       } catch (_) {
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('Ustawienie dźwięku obowiązuje tylko w tej sesji.'),
-            ),
-          );
-        }
+        _showMessage('Ustawienie dźwięku obowiązuje tylko w tej sesji.');
       }
     },
   );
 
-  Future<void> _startWorkout() async {
-    final workout = _plan();
-    if (workout == null || workout.exercises.isEmpty || _session != null) {
-      return;
-    }
-    final now = DateTime.now().toUtc();
-    final initial = WorkoutEngine.start(
-      sessionId: const Uuid().v4(),
-      template: workout,
-      now: now,
-    );
-    final session = WorkoutEngine.reconcile(
-      session: initial,
-      template: workout,
-      now: now,
-    );
-    if (!mounted) return;
-    _updateTimer(
-      session,
-      WorkoutEngine.remainingSeconds(session, now),
-      entering: true,
-      signal: true,
-    );
-    await _persist(session);
-  }
-
-  void _onTick() {
-    final workout = _plan();
-    final current = _session;
-    if (workout == null ||
-        current == null ||
-        current.isPaused ||
-        current.phase == WorkoutPhase.completed) {
-      return;
-    }
-
-    final now = DateTime.now().toUtc();
-    final reconciled = WorkoutEngine.reconcile(
-      session: current,
-      template: workout,
-      now: now,
-    );
-    final changed = _sessionChanged(current, reconciled);
-    final remaining = WorkoutEngine.remainingSeconds(reconciled, now);
-    if (changed || remaining != _remainingSeconds) {
-      _updateTimer(reconciled, remaining, entering: changed, signal: true);
-    }
-    if (changed) {
-      if (reconciled.phase == WorkoutPhase.completed) {
-        unawaited(HapticFeedback.heavyImpact());
-      } else {
-        unawaited(HapticFeedback.mediumImpact());
-      }
-      unawaited(_persist(reconciled));
-    }
-  }
-
-  bool _sessionChanged(WorkoutSession a, WorkoutSession b) =>
-      a.phase != b.phase ||
-      a.exerciseIndex != b.exerciseIndex ||
-      a.setNumber != b.setNumber ||
-      a.repNumber != b.repNumber ||
-      a.status != b.status;
-
-  Future<void> _persist(WorkoutSession session) async {
-    // Coalesce overlapping writes, but always persist the newest snapshot. This
-    // matters when the app is backgrounded while a phase transition is saving.
-    _pendingSessionSave = session;
-    if (_persisting) return;
-    _persisting = true;
-    try {
-      while (_pendingSessionSave != null) {
-        final snapshot = _pendingSessionSave!;
-        _pendingSessionSave = null;
-        await _sessions.save(snapshot);
-      }
-    } catch (error) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Nie udało się zapisać postępu treningu: $error'),
-          ),
-        );
-      }
-    } finally {
-      _persisting = false;
-    }
-    if (_pendingSessionSave != null) {
-      unawaited(_persist(_pendingSessionSave!));
-    }
-  }
-
-  Future<void> _pauseForBackground() async {
-    final current = _session;
-    if (current == null ||
-        current.isPaused ||
-        current.phase == WorkoutPhase.completed) {
-      return;
-    }
-    final paused = WorkoutEngine.pause(current, DateTime.now().toUtc());
-    if (!mounted) return;
-    _updateTimer(paused, paused.pausedRemainingSeconds!);
-    await _persist(paused);
-  }
-
-  Future<void> _togglePause() async {
-    final current = _session;
-    final workout = _plan();
-    if (current == null ||
-        workout == null ||
-        current.phase == WorkoutPhase.completed) {
-      return;
-    }
-    final now = DateTime.now().toUtc();
-    final updated = current.isPaused
-        ? WorkoutEngine.resume(current, now)
-        : WorkoutEngine.pause(current, now);
-    _updateTimer(updated, WorkoutEngine.remainingSeconds(updated, now));
-    await _persist(updated);
-  }
-
-  Future<void> _skipPhase() async {
-    final current = _session;
-    final workout = _plan();
-    if (current == null ||
-        workout == null ||
-        current.phase == WorkoutPhase.completed) {
-      return;
-    }
-    final now = DateTime.now().toUtc();
-    var base = current;
-    if (base.isPaused) base = WorkoutEngine.resume(base, now);
-    final updated = WorkoutEngine.skipCurrentPhase(
-      session: base,
-      template: workout,
-      now: now,
-    );
-    _updateTimer(
-      updated,
-      WorkoutEngine.remainingSeconds(updated, now),
-      entering: true,
-      signal: true,
-    );
-    await _persist(updated);
-  }
-
   Future<void> _confirmComplete() async {
-    final current = _session;
-    if (current == null ||
-        current.phase != WorkoutPhase.completed ||
-        _savingCompletion) {
-      return;
-    }
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
@@ -341,53 +107,38 @@ class _WorkoutRunnerScreenState extends ConsumerState<WorkoutRunnerScreen>
       ),
     );
     if (confirmed != true || !mounted) return;
-
-    setState(() => _savingCompletion = true);
     try {
-      await ref
-          .read(historyControllerProvider)
-          .recordWorkout(widget.workoutId, executionId: current.id);
-      final recorded = current.copyWith(
-        updatedAt: DateTime.now().toUtc(),
-        status: SessionStatus.recorded,
-      );
-      await _sessions.save(recorded);
+      await _runner.record();
       if (mounted) context.go(AppRoutes.progress);
     } catch (error) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Nie udało się zapisać treningu: $error')),
-        );
-      }
-    } finally {
-      if (mounted) setState(() => _savingCompletion = false);
+      _showMessage('Nie udało się zapisać treningu. ${userMessage(error)}');
     }
   }
-
-  WorkoutTemplate? _plan() =>
-      (ref.read(workoutsProvider).value ?? const []).byId(widget.workoutId);
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _ticker?.cancel();
-    final current = _session;
-    if (current != null &&
-        !current.isPaused &&
-        current.phase != WorkoutPhase.completed) {
-      final paused = WorkoutEngine.pause(current, DateTime.now().toUtc());
-      unawaited(_persist(paused));
-    }
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    ref.watch(trainingSignalsProvider);
+    final runner = ref.watch(runnerControllerProvider(_key));
+    ref.listen(
+      runnerControllerProvider(_key).select((state) => state.saveError),
+      (_, error) {
+        if (error != null) {
+          _showMessage(
+            'Nie udało się zapisać postępu treningu. ${userMessage(error)}',
+          );
+        }
+      },
+    );
     final workout = (ref.watch(workoutsProvider).value ?? const []).byId(
       widget.workoutId,
     );
-    if (_loading) {
+    if (runner.loading) {
       return const Scaffold(body: Center(child: CircularProgressIndicator()));
     }
     if (workout == null) {
@@ -404,7 +155,7 @@ class _WorkoutRunnerScreenState extends ConsumerState<WorkoutRunnerScreen>
         body: const Center(child: Text('Plan nie zawiera ćwiczeń.')),
       );
     }
-    final session = _session;
+    final session = runner.session;
     final board = (ref.watch(boardsProvider).value ?? const []).byId(
       workout.boardId,
     );
@@ -413,11 +164,11 @@ class _WorkoutRunnerScreenState extends ConsumerState<WorkoutRunnerScreen>
       return Scaffold(
         appBar: AppBar(
           title: const Text('Przygotowanie'),
-          actions: [_soundButton()],
+          actions: [_soundButton(runner.sound)],
         ),
         bottomNavigationBar: ActionBar(
           child: FilledButton.icon(
-            onPressed: _startWorkout,
+            onPressed: _runner.start,
             icon: const Icon(Icons.play_arrow_rounded),
             label: const Text('Rozpocznij trening'),
           ),
@@ -501,7 +252,8 @@ class _WorkoutRunnerScreenState extends ConsumerState<WorkoutRunnerScreen>
         ? 1
         : (isRepRest ? session.repNumber + 1 : session.repNumber);
     final phaseTitle = phaseLabel(session.phase);
-    final timerText = formatClock(_remainingSeconds);
+    final remainingSeconds = runner.remainingSeconds;
+    final timerText = formatClock(remainingSeconds);
     final selectedHolds = exercise.holdsForSet(displaySetNumber).toSet();
     final plannedDuration = switch (session.phase) {
       WorkoutPhase.warmup => workout.warmupSeconds,
@@ -520,11 +272,11 @@ class _WorkoutRunnerScreenState extends ConsumerState<WorkoutRunnerScreen>
         : plannedDuration;
     final progress = phaseDuration <= 0
         ? 1.0
-        : (1 - (_remainingSeconds / phaseDuration)).clamp(0.0, 1.0).toDouble();
+        : (1 - (remainingSeconds / phaseDuration)).clamp(0.0, 1.0).toDouble();
     final theme = Theme.of(context);
     final reduceMotion = MediaQuery.disableAnimationsOf(context);
     final finalSeconds =
-        !session.isPaused && _remainingSeconds <= 3 && _remainingSeconds > 0;
+        !session.isPaused && remainingSeconds <= 3 && remainingSeconds > 0;
     final active = session.phase == WorkoutPhase.hang && !session.isPaused;
     final next = isDone
         ? null
@@ -539,26 +291,26 @@ class _WorkoutRunnerScreenState extends ConsumerState<WorkoutRunnerScreen>
         ? 'Koniec treningu'
         : '${phaseLabel(next.phase)} • ${WorkoutEngine.remainingSeconds(next, next.updatedAt)} s';
     final pauseButton = FilledButton.icon(
-      onPressed: _togglePause,
+      onPressed: _runner.togglePause,
       icon: Icon(
         session.isPaused ? Icons.play_arrow_rounded : Icons.pause_rounded,
       ),
       label: Text(session.isPaused ? 'Wznów' : 'Pauza'),
     );
     final skipButton = OutlinedButton.icon(
-      onPressed: _skipPhase,
+      onPressed: _runner.skipPhase,
       icon: const Icon(Icons.skip_next_rounded),
       label: const Text('Pomiń etap'),
     );
     final extraRest = TextButton.icon(
-      onPressed: _extendRest,
+      onPressed: _runner.extendRest,
       icon: const Icon(Icons.more_time_rounded),
       label: const Text('+15 s przerwy'),
     );
     final landscape =
         !isDone && MediaQuery.orientationOf(context) == Orientation.landscape;
     final clock = TweenAnimationBuilder<double>(
-      key: ValueKey(finalSeconds ? _remainingSeconds : 0),
+      key: ValueKey(finalSeconds ? remainingSeconds : 0),
       tween: Tween(begin: finalSeconds && !reduceMotion ? 1.045 : 1.0, end: 1),
       duration: reduceMotion
           ? Duration.zero
@@ -808,7 +560,7 @@ class _WorkoutRunnerScreenState extends ConsumerState<WorkoutRunnerScreen>
           const SizedBox(height: 18),
           WorkoutVideoPlayer(
             workoutId: workout.serverId!,
-            version: workout.serverVersion ?? workout.activeServerVersion ?? 1,
+            version: workout.executionVersion,
           ),
         ],
         if (!isDone) ...[
@@ -824,7 +576,7 @@ class _WorkoutRunnerScreenState extends ConsumerState<WorkoutRunnerScreen>
 
     return PopScope(
       onPopInvokedWithResult: (didPop, _) {
-        if (didPop) unawaited(_pauseForBackground());
+        if (didPop) unawaited(_runner.pause());
       },
       child: Scaffold(
         appBar: AppBar(
@@ -834,12 +586,12 @@ class _WorkoutRunnerScreenState extends ConsumerState<WorkoutRunnerScreen>
             overflow: TextOverflow.ellipsis,
           ),
           actions: [
-            if (!isDone) _soundButton(),
+            if (!isDone) _soundButton(runner.sound),
             IconButton(
               tooltip: 'Szczegóły planu',
               onPressed: () async {
                 final router = GoRouter.of(context);
-                await _pauseForBackground();
+                await _runner.pause();
                 if (!mounted) return;
                 router.push(AppRoutes.workout(workout.id));
               },
@@ -852,10 +604,10 @@ class _WorkoutRunnerScreenState extends ConsumerState<WorkoutRunnerScreen>
             : ActionBar(
                 child: isDone
                     ? FilledButton.icon(
-                        onPressed: _savingCompletion ? null : _confirmComplete,
+                        onPressed: runner.recording ? null : _confirmComplete,
                         icon: const Icon(Icons.check_circle_outline_rounded),
                         label: Text(
-                          _savingCompletion
+                          runner.recording
                               ? 'Zapisywanie…'
                               : 'Zapisz w historii',
                         ),

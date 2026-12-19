@@ -2,6 +2,10 @@
 abstract interface class AuthGateway {
   bool get isSignedIn;
 
+  /// The signed-in user's ID once the backend issued a token in this run;
+  /// null while signed out or before the first refresh.
+  String? get accountId;
+
   /// Emits the signed-in state after each change, including a session the
   /// backend ended.
   Stream<bool> get sessionChanges;
@@ -18,6 +22,11 @@ abstract interface class AuthGateway {
 
 /// One account's data on the device.
 abstract interface class LocalAccountData {
+  /// Ties the local data to [accountId]. Data bound to another account is
+  /// removed first, as on sign-out; data created while signed out joins this
+  /// account. Returns whether data was removed.
+  Future<bool> bindTo(String accountId);
+
   /// Removes private plans, history, sessions, drafts, the sync queue,
   /// favorites and the last plan in one transaction. Device settings, boards
   /// and shared plans stay.

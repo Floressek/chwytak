@@ -17,6 +17,9 @@ final localAccountDataProvider = Provider<LocalAccountData>(
   (ref) => throw UnimplementedError('The app provides account data cleanup'),
 );
 
+/// What signing in did besides starting the session.
+typedef SignInOutcome = ({bool removedOtherAccount, Object? syncError});
+
 /// True while the user is signed in to the API.
 final authControllerProvider = NotifierProvider<AuthController, bool>(
   AuthController.new,
@@ -33,18 +36,53 @@ class AuthController extends Notifier<bool> {
     return gateway.isSignedIn;
   }
 
-  /// Signs in, then downloads data and sends changes made before signing in;
-  /// plans created locally join the account that signs in.
-  Future<void> signIn() async {
-    await ref.read(authGatewayProvider).signInWithGoogle();
+  /// Signs in, binds the local data to the account, then downloads data and
+  /// sends changes made while signed out. Data left by another account is
+  /// removed before anything is sent. A failed synchronization does not undo
+  /// the sign-in; it is returned instead.
+  Future<SignInOutcome> signIn() async {
+    final gateway = ref.read(authGatewayProvider);
+    final removed = await ref.read(syncCoordinatorProvider).hold(() async {
+      await gateway.signInWithGoogle();
+      try {
+        return await _bind(gateway.accountId);
+      } catch (_) {
+        // Unbound data must not be sent to this account later.
+        await gateway.signOut();
+        rethrow;
+      }
+    });
     state = true;
     try {
       await ref.read(syncControllerProvider.notifier).synchronize();
+      return (removedOtherAccount: removed, syncError: null);
     } catch (error) {
-      throw StateError(
-        'Zalogowano poprawnie, ale synchronizacja nie zakończyła się w pełni: $error',
-      );
+      return (removedOtherAccount: removed, syncError: error);
     }
+  }
+
+  /// Binds a session restored at startup like [signIn] does, before the first
+  /// synchronization. After an offline start the account is not known yet.
+  /// A binding that cannot be stored ends the session instead of failing
+  /// the start.
+  Future<void> bindRestoredSession() async {
+    final gateway = ref.read(authGatewayProvider);
+    await ref.read(syncCoordinatorProvider).hold(() async {
+      try {
+        await _bind(gateway.accountId);
+      } catch (_) {
+        // Unbound data must not be sent; the user signs in again.
+        await gateway.signOut();
+      }
+    });
+  }
+
+  Future<bool> _bind(String? accountId) async {
+    // The backend always issues a `sub`; without one the data stays.
+    if (accountId == null) return false;
+    final removed = await ref.read(localAccountDataProvider).bindTo(accountId);
+    if (removed) ref.invalidate(favoritePlansProvider);
+    return removed;
   }
 
   /// Changes that have not reached the server and would be lost on sign-out.

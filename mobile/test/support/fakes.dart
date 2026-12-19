@@ -51,18 +51,11 @@ class FakeBackend implements HttpClientAdapter {
 
   void on(String route, FakeHandler handler) => routes[route] = handler;
 
-  /// A refresh endpoint that rotates numbered token pairs.
-  void issueTokens() {
+  /// A refresh endpoint that rotates numbered token pairs; with [subject]
+  /// the access tokens are JWTs for that user.
+  void issueTokens({String? subject}) {
     var issued = 0;
-    on('POST /auth/refresh', (_) {
-      issued++;
-      return FakeResponse(200, {
-        'access_token': 'access-$issued',
-        'refresh_token': 'refresh-$issued',
-        'expires_in': 600,
-        'token_type': 'bearer',
-      });
-    });
+    on('POST /auth/refresh', (_) => tokenPair(++issued, subject: subject));
   }
 
   @override
@@ -112,6 +105,9 @@ class ApiAuthGateway implements AuthGateway {
   bool get isSignedIn => api.isAuthenticated;
 
   @override
+  String? get accountId => api.accountId;
+
+  @override
   Stream<bool> get sessionChanges => api.sessionChanges;
 
   @override
@@ -125,6 +121,22 @@ class ApiAuthGateway implements AuthGateway {
 
   @override
   Future<bool> signOut() => api.signOut();
+}
+
+/// A token response; with [subject] the access token is a JWT for that user.
+FakeResponse tokenPair(int serial, {String? subject}) => FakeResponse(200, {
+  'access_token': subject == null ? 'access-$serial' : jwt(subject, serial),
+  'refresh_token': 'refresh-$serial',
+  'expires_in': 600,
+  'token_type': 'bearer',
+});
+
+/// An unsigned JWT with the claims the app reads.
+String jwt(String subject, [int serial = 0]) {
+  String part(Object value) =>
+      base64Url.encode(utf8.encode(jsonEncode(value))).replaceAll('=', '');
+  return '${part({'alg': 'none'})}.'
+      '${part({'sub': subject, 'jti': '$serial'})}.signature';
 }
 
 /// A workout as the API returns it.

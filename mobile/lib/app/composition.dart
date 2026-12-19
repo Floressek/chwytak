@@ -18,18 +18,22 @@ import '../features/history/data/drift_execution_repository.dart';
 import '../features/history/data/execution_sync_handler.dart';
 import '../features/media/application/video_providers.dart';
 import '../features/media/data/r2_video_gateway.dart';
+import '../features/workouts/application/runner_controller.dart';
 import '../features/workouts/application/workouts_providers.dart';
+import '../features/workouts/data/device_training_effects.dart';
 import '../features/workouts/data/drift_session_repository.dart';
 import '../features/workouts/data/drift_workout_repository.dart';
 import '../features/workouts/data/workout_plan_sync_handler.dart';
+import '../features/workouts/domain/training_effects.dart';
 
 /// Binds every interface the features declare to its implementation. The
 /// only place that knows about the database, the API client and features
-/// at once.
+/// at once. [trainingEffects] replaces sound, wake lock and vibration.
 List<Override> appOverrides({
   required AppDatabase database,
   required MobileApiClient api,
   required AuthGateway auth,
+  TrainingEffects Function()? trainingEffects,
 }) => [
   appDatabaseProvider.overrideWithValue(database),
   mobileApiClientProvider.overrideWithValue(api),
@@ -58,6 +62,12 @@ List<Override> appOverrides({
       ref.watch(mobileApiClientProvider),
     ),
   ),
+  trainingEffectsProvider.overrideWith((ref) {
+    if (trainingEffects != null) return trainingEffects();
+    final device = DeviceTrainingEffects();
+    ref.onDispose(device.dispose);
+    return device;
+  }),
   videoGatewayProvider.overrideWith(
     (ref) => R2VideoGateway(ref.watch(mobileApiClientProvider)),
   ),

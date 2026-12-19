@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:video_player/video_player.dart';
 
+import '../../../core/errors/user_message.dart';
 import '../application/video_providers.dart';
 
 /// Plays the short-lived URL issued by the existing private Cloudflare R2 API.
@@ -82,11 +83,8 @@ class _WorkoutVideoPlayerState extends ConsumerState<WorkoutVideoPlayer> {
   }
 
   String _friendlyError(Object error) {
-    final text = error.toString();
-    if (text.contains('Brak połączenia') || text.contains('connection')) {
-      return 'Odtwarzanie wymaga połączenia z internetem.';
-    }
-    if (text.contains('401') || text.contains('zalogowanie')) {
+    if (isOffline(error)) return 'Odtwarzanie wymaga połączenia z internetem.';
+    if (needsSignIn(error)) {
       return 'Zaloguj się, aby pobrać tymczasowy adres nagrania.';
     }
     return 'Nie udało się pobrać adresu lub uruchomić nagrania.';

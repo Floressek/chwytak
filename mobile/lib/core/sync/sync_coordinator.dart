@@ -60,6 +60,7 @@ class SyncCoordinator {
   final Connectivity? _connectivity;
   StreamSubscription<List<ConnectivityResult>>? _subscription;
   Future<void>? _running;
+  var _holds = 0;
   bool _rerun = false;
   bool _disposed = false;
 
@@ -99,6 +100,19 @@ class SyncCoordinator {
   /// out, so after signing out this marks the last write of the queue.
   Future<void> idle() => _running ?? Future.value();
 
+  /// Runs [action] once no pass is running, and keeps passes from sending
+  /// anything until it ends. Calls made meanwhile do nothing, so the caller
+  /// synchronizes afterwards.
+  Future<T> hold<T>(Future<T> Function() action) async {
+    _holds++;
+    try {
+      await idle();
+      return await action();
+    } finally {
+      _holds--;
+    }
+  }
+
   Future<void> _drain() async {
     do {
       _rerun = false;
@@ -107,7 +121,7 @@ class SyncCoordinator {
   }
 
   Future<void> _pass() async {
-    if (_disposed || !_isSignedIn()) return;
+    if (_disposed || _holds > 0 || !_isSignedIn()) return;
     final blocked = await _outbox.blockedEntityKeys();
     var createdAt = -1;
     var id = '';

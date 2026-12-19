@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -43,6 +44,10 @@ class MobileApiClient {
 
   /// True while a refresh token is stored, even before the first access token.
   bool get isAuthenticated => _refreshToken != null;
+
+  /// The signed-in user's ID from the current access token, or null before
+  /// the first token of this run, e.g. after an offline start.
+  String? get accountId => _subject(_accessToken);
 
   /// Emits the new [isAuthenticated] value after each sign-in or sign-out,
   /// including a session the backend ended.
@@ -208,46 +213,22 @@ class MobileApiClient {
     }
   }
 
-  String? decodeError(Object error) {
-    if (error is NotSignedIn) return 'Wymagane jest zalogowanie do Chwytaka.';
-    if (error is SessionExpired) {
-      return 'Sesja wygasła. Zaloguj się ponownie.';
+  /// Reads `sub` without checking the signature: the token came straight
+  /// from the backend over TLS and only tells local data apart.
+  static String? _subject(String? token) {
+    final parts = token?.split('.');
+    if (parts == null || parts.length != 3) return null;
+    try {
+      final payload = jsonDecode(
+        utf8.decode(base64Url.decode(base64Url.normalize(parts[1]))),
+      );
+      return switch (payload) {
+        {'sub': final String subject} when subject.isNotEmpty => subject,
+        _ => null,
+      };
+    } on FormatException {
+      return null;
     }
-    if (error is DioException) {
-      final status = error.response?.statusCode;
-      final data = error.response?.data;
-      if (data is Map && data['detail'] is String) {
-        return data['detail'] as String;
-      }
-      if (status == 401) {
-        return 'Backend odrzucił token Google (401). Upewnij się, że GOOGLE_CLIENT_ID na backendzie '
-            'jest identyczny z GOOGLE_SERVER_CLIENT_ID w aplikacji.';
-      }
-      if (status == 403) return 'Konto nie ma uprawnień do tej operacji (403).';
-      if (status == 404) {
-        return 'Nie znaleziono endpointu lub zasobu (404). Sprawdź wersję backendu.';
-      }
-      if (status == 409) {
-        return 'Dane na serwerze zmieniły się od czasu ostatniej synchronizacji.';
-      }
-      if (status == 422) {
-        return 'Backend odrzucił dane żądania (422). Sprawdź zgodność wersji API.';
-      }
-      if (status != null && status >= 500) {
-        return 'Backend zgłosił błąd serwera ($status). Sprawdź logi backendu.';
-      }
-      if (error.type == DioExceptionType.connectionError ||
-          error.type == DioExceptionType.connectionTimeout) {
-        return 'Brak połączenia z backendem. Sprawdź API_BASE_URL i dostępność serwera.';
-      }
-      if (error.type == DioExceptionType.receiveTimeout ||
-          error.type == DioExceptionType.sendTimeout) {
-        return 'Backend nie odpowiedział w wymaganym czasie.';
-      }
-    }
-    if (error is FormatException) return error.message;
-    if (error is StateError) return error.message;
-    return null;
   }
 
   Map<String, dynamic> asJson(Object? value) {
