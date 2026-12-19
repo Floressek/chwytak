@@ -13,10 +13,12 @@ import '../core/sync/sync_coordinator.dart';
 import '../features/auth/auth_gateway.dart';
 import '../features/boards/data/board_api_mapper.dart';
 import '../features/boards/domain/board_catalog.dart';
+import '../features/history/domain/workout_execution.dart';
 import '../features/media/video_gateway.dart';
 import '../features/workouts/data/workout_api_mapper.dart';
-import '../features/workouts/domain/models.dart';
+import '../features/workouts/domain/workout.dart';
 import '../features/workouts/domain/workout_catalog.dart';
+import '../features/workouts/domain/workout_session.dart';
 import 'app_state.dart';
 
 final databaseProvider = Provider<AppDatabase>(
@@ -306,7 +308,11 @@ class AppController extends Notifier<AppState> {
   Future<WorkoutTemplate?> copyWorkout(String workoutId) async {
     final source = state.workoutById(workoutId);
     if (source == null) return null;
-    final copy = duplicateWorkout(source);
+    final copy = duplicateWorkout(
+      source,
+      newId: const Uuid().v4,
+      now: DateTime.now(),
+    );
     await saveWorkout(copy);
     return copy;
   }
@@ -365,11 +371,16 @@ class AppController extends Notifier<AppState> {
           // Never mutate the bundled system template: promote a fresh user copy
           // so the server identity survives restarts.
           final sourceName = workout.name;
-          workout = duplicateWorkout(workout).copyWith(
-            name: sourceName,
-            subtitle: 'Mój trening',
-            isSystem: false,
-          );
+          workout =
+              duplicateWorkout(
+                workout,
+                newId: const Uuid().v4,
+                now: DateTime.now(),
+              ).copyWith(
+                name: sourceName,
+                subtitle: 'Mój trening',
+                isSystem: false,
+              );
           await _enqueueWorkoutUpsert(workout);
           final refreshed = [...state.workouts, workout]
             ..sort((a, b) => a.name.compareTo(b.name));
@@ -383,8 +394,7 @@ class AppController extends Notifier<AppState> {
       final execution = WorkoutExecution(
         id: stableExecutionId,
         workoutLocalId: workout.id,
-        workoutVersion:
-            workout.activeServerVersion ?? workout.serverVersion ?? 1,
+        workoutVersion: workout.executionVersion,
         performedAt: DateTime.now().toUtc(),
       );
       // A stable Outbox key makes retries safe against duplicate API records.

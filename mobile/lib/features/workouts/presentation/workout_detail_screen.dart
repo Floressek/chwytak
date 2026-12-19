@@ -9,7 +9,7 @@ import '../../../core/widgets/section_header.dart';
 import '../../../core/widgets/training_ui.dart';
 import '../../boards/widgets/board_map.dart';
 import '../../media/workout_video_player.dart';
-import '../domain/models.dart';
+import '../domain/workout.dart';
 import 'favorite_button.dart';
 import 'workout_labels.dart';
 
@@ -29,24 +29,7 @@ class WorkoutDetailScreen extends ConsumerWidget {
     }
     final board = state.boardById(workout.boardId);
     final controller = ref.read(appControllerProvider.notifier);
-    final hasUnconfiguredFingerAssignments = workout.exercises.any((exercise) {
-      return exercise.allHoldIds.any((holdId) {
-        final assignment = exercise.assignmentForHold(holdId);
-        if (assignment == null) return true;
-        if (!assignment.leftHand.enabled && !assignment.rightHand.enabled) {
-          return true;
-        }
-        return (assignment.leftHand.enabled &&
-                assignment.leftHand.fingers.isEmpty) ||
-            (assignment.rightHand.enabled &&
-                assignment.rightHand.fingers.isEmpty);
-      });
-    });
-
-    final canStart =
-        board != null &&
-        !hasUnconfiguredFingerAssignments &&
-        workout.exercises.isNotEmpty;
+    final canStart = board != null && workout.isFullyConfigured;
     Future<void> configure() async {
       final target = workout.isSystem
           ? await controller.copyWorkout(workout.id)
@@ -276,11 +259,10 @@ class WorkoutDetailScreen extends ConsumerWidget {
               const SizedBox(height: 18),
               WorkoutVideoPlayer(
                 workoutId: workout.serverId!,
-                version:
-                    workout.activeServerVersion ?? workout.serverVersion ?? 1,
+                version: workout.executionVersion,
               ),
             ],
-            if (hasUnconfiguredFingerAssignments) ...[
+            if (workout.exercises.any((item) => !item.isFullyConfigured)) ...[
               const SizedBox(height: 12),
               Text(
                 'Ustaw ręce i palce dla każdego chwytu przed treningiem.',
@@ -290,7 +272,7 @@ class WorkoutDetailScreen extends ConsumerWidget {
             ],
             if (workout.serverId != null)
               Text(
-                'Wersja planu ${workout.activeServerVersion ?? workout.serverVersion ?? 1}',
+                'Wersja planu ${workout.executionVersion}',
                 style: Theme.of(context).textTheme.bodySmall,
               ),
             const SizedBox(height: 16),

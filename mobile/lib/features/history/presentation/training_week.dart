@@ -2,7 +2,7 @@ import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/utils/formatters.dart';
-import '../../workouts/domain/models.dart';
+import '../domain/workout_execution.dart';
 
 /// Groups completed sessions by local calendar day, starting on Monday.
 class TrainingWeek extends StatelessWidget {

@@ -7,12 +7,13 @@ import 'package:flutter_test/flutter_test.dart';
 const _knownViolations = <String>{
   // Removed by the data-layer step (repositories and sync handlers).
   'core imports outer code: core/database/app_database.dart -> features/boards/domain/board_catalog.dart',
-  'core imports outer code: core/database/app_database.dart -> features/workouts/domain/models.dart',
+  'core imports outer code: core/database/app_database.dart -> features/boards/domain/board.dart',
+  'core imports outer code: core/database/app_database.dart -> features/history/domain/workout_execution.dart',
+  'core imports outer code: core/database/app_database.dart -> features/workouts/domain/workout.dart',
+  'core imports outer code: core/database/app_database.dart -> features/workouts/domain/workout_session.dart',
   'core imports outer code: core/database/app_database.dart -> features/workouts/domain/workout_catalog.dart',
   'core imports outer code: core/sync/sync_coordinator.dart -> features/workouts/data/workout_api_mapper.dart',
-  'core imports outer code: core/sync/sync_coordinator.dart -> features/workouts/domain/models.dart',
-  // Removed by the domain models step (IDs passed in as parameters).
-  'domain imports a banned package: features/workouts/domain/workout_catalog.dart -> package:uuid/uuid.dart',
+  'core imports outer code: core/sync/sync_coordinator.dart -> features/workouts/domain/workout.dart',
   // Removed by the per-feature controllers step.
   'feature imports app: features/boards/presentation/board_detail_screen.dart -> app/providers.dart',
   'feature imports app: features/boards/presentation/boards_screen.dart -> app/providers.dart',

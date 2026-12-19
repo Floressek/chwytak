@@ -3,9 +3,13 @@ import 'dart:convert';
 import 'package:drift/drift.dart';
 import 'package:drift_flutter/drift_flutter.dart';
 
+import '../../features/boards/domain/board.dart';
 import '../../features/boards/domain/board_catalog.dart';
-import '../../features/workouts/domain/models.dart';
+import '../../features/history/domain/workout_execution.dart';
+import '../../features/workouts/domain/workout.dart';
 import '../../features/workouts/domain/workout_catalog.dart';
+import '../../features/workouts/domain/workout_session.dart';
+
 part 'app_database.g.dart';
 
 class BoardCacheRows extends Table {
@@ -81,13 +85,18 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase() : super(driftDatabase(name: 'chwytak_local'));
 
   @override
-  int get schemaVersion => 2;
+  int get schemaVersion => 3;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
     onCreate: (migrator) => migrator.createAll(),
     onUpgrade: (migrator, from, to) async {
-      if (from < 2) await migrator.createTable(workoutExecutionRows);
+      // Until the first release the local cache is rebuilt, not migrated:
+      // older rows may not decode with the current models.
+      for (final table in allTables) {
+        await migrator.deleteTable(table.actualTableName);
+      }
+      await migrator.createAll();
     },
   );
 
@@ -256,7 +265,7 @@ class AppDatabase extends _$AppDatabase {
       WorkoutSessionRowsCompanion.insert(
         id: session.id,
         payload: jsonEncode(session.toJson()),
-        status: session.status,
+        status: session.status.name,
         updatedAt: DateTime.now().millisecondsSinceEpoch,
       ),
     );

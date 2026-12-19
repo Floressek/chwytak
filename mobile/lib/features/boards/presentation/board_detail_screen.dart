@@ -3,7 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../app/providers.dart';
 import '../../../core/widgets/training_ui.dart';
-import '../../workouts/domain/models.dart';
+import '../domain/board.dart';
 import '../widgets/board_map.dart';
 
 class BoardDetailScreen extends ConsumerStatefulWidget {

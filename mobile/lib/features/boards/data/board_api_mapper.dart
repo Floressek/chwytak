@@ -1,4 +1,4 @@
-import '../../workouts/domain/models.dart';
+import '../domain/board.dart';
 
 /// Maps the latest published server snapshot onto the two supported local
 /// hangboards. Published geometry/classification wins; local labels and bundled

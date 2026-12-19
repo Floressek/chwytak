@@ -1,32 +1,31 @@
 import 'package:uuid/uuid.dart';
 
-import '../domain/models.dart';
+import '../domain/hold_assignment.dart';
+import '../domain/workout.dart';
+import '../domain/workout_rules.dart';
+import '../domain/workout_set.dart';
 
-/// Maps the immutable backend set list without merging set-specific grip
-/// assignments. One API set is represented as one single-set exercise in the
-/// current UI model; this keeps hand/finger choices lossless when edited.
+/// Converts between the backend workout JSON and the domain plan. Each API set
+/// becomes a single-set exercise, so per-set hand and finger choices survive
+/// a round trip through the editor without being merged.
 class WorkoutApiMapper {
   const WorkoutApiMapper._();
   static const _uuid = Uuid();
 
   static WorkoutTemplate fromApi(Map<String, dynamic> json) {
-    final apiSets = (json['sets'] as List<dynamic>)
-        .map(
-          (item) =>
-              WorkoutSetData.fromJson(Map<String, Object?>.from(item as Map)),
-        )
-        .toList();
-    if (apiSets.isEmpty) {
+    final serverSets = [
+      for (final item in json['sets'] as List<dynamic>)
+        _setFromApi(Map<String, dynamic>.from(item as Map)),
+    ];
+    if (serverSets.isEmpty) {
       throw const FormatException('Plan z backendu nie zawiera żadnej serii.');
     }
 
     final exercises = <WorkoutExercise>[];
-    for (var index = 0; index < apiSets.length; index++) {
-      final set = apiSets[index];
-      final holds = <String>{};
+    for (var index = 0; index < serverSets.length; index++) {
+      final set = serverSets[index];
       final assignments = <String, HoldAssignment>{};
       for (final grip in set.grips) {
-        holds.add(grip.holdId);
         final current =
             assignments[grip.holdId] ??
             HoldAssignment(
@@ -34,20 +33,17 @@ class WorkoutApiMapper {
               leftHand: const HandGripConfiguration(enabled: false),
               rightHand: const HandGripConfiguration(enabled: false),
             );
-        final configuration = HandGripConfiguration(
-          enabled: true,
-          fingers: grip.fingers.map(_fingerFromApi).toList(),
+        assignments[grip.holdId] = current.withHand(
+          grip.hand,
+          HandGripConfiguration(fingers: grip.fingers),
         );
-        assignments[grip.holdId] = grip.hand == 'LEFT'
-            ? current.copyWith(leftHand: configuration)
-            : current.copyWith(rightHand: configuration);
       }
       exercises.add(
         WorkoutExercise(
           id: _uuid.v4(),
           name: 'Seria ${index + 1}',
           description: 'Seria pobrana z wersji treningu na serwerze.',
-          holdIds: holds.toList(),
+          holdIds: assignments.keys.toList(),
           holdAssignments: assignments.values.toList(),
           sets: 1,
           reps: set.repetitions,
@@ -65,7 +61,7 @@ class WorkoutApiMapper {
       name: json['name'] as String,
       subtitle: ownerId == null ? 'Trening wspólny' : 'Mój trening',
       description:
-          'Plan zsynchronizowany z backendem. Zawiera ${apiSets.length} serii.',
+          'Plan zsynchronizowany z backendem. Zawiera ${serverSets.length} serii.',
       level: WorkoutLevel.beginner,
       goal: 'Trening chwytotablicowy',
       boardId: json['hangboard_id'] as String,
@@ -79,12 +75,14 @@ class WorkoutApiMapper {
       ownerId: ownerId,
       hangboardVersion: json['hangboard_version'] as int,
       hasVideo: json['has_video'] as bool? ?? false,
-      apiSets: apiSets,
+      serverSets: serverSets,
     );
   }
 
+  /// Request body for creating a plan or adding a version. Unedited downloads
+  /// send their server sets back unchanged.
   static Map<String, Object?> toDefinition(WorkoutTemplate workout) {
-    final sets = workout.apiSets ?? _setsFromEditor(workout);
+    final sets = workout.serverSets ?? _setsFromEditor(workout);
     if (sets.isEmpty) {
       throw ArgumentError('Trening musi zawierać co najmniej jedną serię.');
     }
@@ -92,47 +90,42 @@ class WorkoutApiMapper {
       'name': workout.name.trim(),
       'hangboard_id': workout.boardId,
       'hangboard_version': workout.hangboardVersion,
-      'sets': sets.map((item) => item.toJson()).toList(),
+      'sets': sets.map(_setToApi).toList(),
     };
   }
 
-  static List<WorkoutSetData> _setsFromEditor(WorkoutTemplate workout) {
-    final result = <WorkoutSetData>[];
+  static List<WorkoutSet> _setsFromEditor(WorkoutTemplate workout) {
+    final result = <WorkoutSet>[];
     for (final exercise in workout.exercises) {
-      for (var index = 1; index <= exercise.sets; index++) {
-        final holdIds = exercise.holdsForSet(index);
-        final grips = <WorkoutGripData>[];
-        for (final hand in const ['LEFT', 'RIGHT']) {
-          final matching = <String>[];
-          for (final holdId in holdIds) {
-            final assignment = exercise.assignmentForHold(holdId);
-            if (assignment == null) continue;
-            final configuration = hand == 'LEFT'
-                ? assignment.leftHand
-                : assignment.rightHand;
-            if (configuration.enabled) matching.add(holdId);
-          }
-          if (matching.length > 1) {
-            throw ArgumentError(
-              'Dla jednej serii można przypisać maksymalnie jeden chwyt do ręki ${hand == 'LEFT' ? 'lewej' : 'prawej'}.',
-            );
-          }
-          if (matching.isEmpty) continue;
-          final holdId = matching.single;
-          final assignment = exercise.assignmentForHold(holdId)!;
-          final configuration = hand == 'LEFT'
-              ? assignment.leftHand
-              : assignment.rightHand;
-          if (configuration.fingers.isEmpty) {
+      for (var setNumber = 1; setNumber <= exercise.sets; setNumber++) {
+        final assignments = [
+          for (final holdId in exercise.holdsForSet(setNumber))
+            ?exercise.assignmentForHold(holdId),
+        ];
+        final crowdedHand = handWithSeveralHolds(assignments);
+        if (crowdedHand != null) {
+          throw ArgumentError(
+            'Dla jednej serii można przypisać maksymalnie jeden chwyt do ręki '
+            '${crowdedHand == Hand.left ? 'lewej' : 'prawej'}.',
+          );
+        }
+        final grips = <SetGrip>[];
+        for (final hand in Hand.values) {
+          final assignment = assignments
+              .where((item) => item.forHand(hand).enabled)
+              .firstOrNull;
+          if (assignment == null) continue;
+          final configuration = assignment.forHand(hand);
+          if (!configuration.isComplete) {
             throw ArgumentError(
               'Wybierz przynajmniej jeden palec dla każdego aktywnego chwytu.',
             );
           }
           grips.add(
-            WorkoutGripData(
+            SetGrip(
               hand: hand,
-              holdId: holdId,
-              fingers: configuration.fingers.map(_fingerToApi).toList(),
+              holdId: assignment.holdId,
+              fingers: configuration.fingers,
             ),
           );
         }
@@ -142,7 +135,7 @@ class WorkoutApiMapper {
           );
         }
         result.add(
-          WorkoutSetData(
+          WorkoutSet(
             repetitions: exercise.reps,
             hangDurationSeconds: exercise.hangSeconds,
             restBetweenRepetitionsSeconds: exercise.restSeconds,
@@ -154,6 +147,53 @@ class WorkoutApiMapper {
     }
     return result;
   }
+
+  static WorkoutSet _setFromApi(Map<String, dynamic> json) => WorkoutSet(
+    repetitions: json['repetitions'] as int,
+    hangDurationSeconds: json['hang_duration_seconds'] as int,
+    restBetweenRepetitionsSeconds:
+        json['rest_between_repetitions_seconds'] as int,
+    restAfterSetSeconds: json['rest_after_set_seconds'] as int,
+    grips: [
+      for (final item in json['grips'] as List<dynamic>)
+        _gripFromApi(Map<String, dynamic>.from(item as Map)),
+    ],
+  );
+
+  static SetGrip _gripFromApi(Map<String, dynamic> json) => SetGrip(
+    hand: _handFromApi(json['hand'] as String),
+    holdId: json['hold_id'] as String,
+    fingers: [
+      for (final finger in json['fingers'] as List<dynamic>)
+        _fingerFromApi(finger as String),
+    ],
+  );
+
+  static Map<String, Object?> _setToApi(WorkoutSet set) => {
+    'repetitions': set.repetitions,
+    'hang_duration_seconds': set.hangDurationSeconds,
+    'rest_between_repetitions_seconds': set.restBetweenRepetitionsSeconds,
+    'rest_after_set_seconds': set.restAfterSetSeconds,
+    'grips': <Map<String, Object?>>[
+      for (final grip in set.grips)
+        {
+          'hand': _handToApi(grip.hand),
+          'hold_id': grip.holdId,
+          'fingers': grip.fingers.map(_fingerToApi).toList(),
+        },
+    ],
+  };
+
+  static String _handToApi(Hand hand) => switch (hand) {
+    Hand.left => 'LEFT',
+    Hand.right => 'RIGHT',
+  };
+
+  static Hand _handFromApi(String hand) => switch (hand) {
+    'LEFT' => Hand.left,
+    'RIGHT' => Hand.right,
+    _ => throw FormatException('Nieznana ręka z backendu: $hand'),
+  };
 
   static String _fingerToApi(ClimbingFinger finger) => switch (finger) {
     ClimbingFinger.thumb => 'THUMB',

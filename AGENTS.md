@@ -68,7 +68,8 @@ migrations, and waits for health. It needs Docker Compose >= 2.24.0, but no host
 to `uv`/`docker` commands so they work under both `cmd.exe` and sh.
 
 From `mobile/`, run `flutter pub get` and `dart run build_runner build` to generate the ignored
-Drift file after checkout. Run `flutter analyze` and `flutter test` to check the app.
+Drift, `freezed` and `json_serializable` files after checkout or a model change. Run
+`flutter analyze` and `flutter test` to check the app.
 
 Report the results honestly, failures included. If a check cannot run (no Docker, no database),
 say so.

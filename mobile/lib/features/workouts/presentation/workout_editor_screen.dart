@@ -11,9 +11,12 @@ import '../../../core/routing/app_routes.dart';
 import '../../../core/storage/preference_keys.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../core/widgets/training_ui.dart';
+import '../../boards/domain/board.dart';
 import '../../boards/widgets/board_map.dart';
-import '../domain/models.dart';
+import '../domain/hold_assignment.dart';
+import '../domain/workout.dart';
 import '../domain/workout_limits.dart';
+import '../domain/workout_rules.dart';
 import 'hand_picker.dart';
 import 'workout_labels.dart';
 
@@ -307,18 +310,9 @@ class _WorkoutEditorScreenState extends ConsumerState<WorkoutEditorScreen> {
     return null;
   }
 
-  String? _validateLoad(String? value) {
-    final text = value?.trim().replaceAll(',', '.') ?? '';
-    if (text.isEmpty) return null;
-    final parsed = double.tryParse(text);
-    if (parsed == null ||
-        !parsed.isFinite ||
-        parsed < 0 ||
-        parsed > WorkoutLimits.maxLoadKg) {
-      return 'Podaj obciążenie od 0 do ${WorkoutLimits.maxLoadKg} kg.';
-    }
-    return null;
-  }
+  String? _validateLoad(String? value) => parseLoadKg(value ?? '').isValid
+      ? null
+      : 'Podaj obciążenie od 0 do ${WorkoutLimits.maxLoadKg} kg.';
 
   bool _validateExercises() {
     for (var index = 0; index < _exercises.length; index++) {
@@ -364,14 +358,8 @@ class _WorkoutEditorScreenState extends ConsumerState<WorkoutEditorScreen> {
           return false;
         }
       }
-      final loadText = exercise.loadController.text.trim().replaceAll(',', '.');
-      final load = loadText.isEmpty ? null : double.tryParse(loadText);
       if (!exercise.useDifferentHoldsPerSet &&
-          loadText.isNotEmpty &&
-          (load == null ||
-              !load.isFinite ||
-              load < 0 ||
-              load > WorkoutLimits.maxLoadKg)) {
+          !parseLoadKg(exercise.loadController.text).isValid) {
         _showValidationError(
           'Ćwiczenie ${index + 1}: obciążenie musi mieścić się w zakresie 0–${WorkoutLimits.maxLoadKg} kg.',
         );
@@ -385,15 +373,8 @@ class _WorkoutEditorScreenState extends ConsumerState<WorkoutEditorScreen> {
           setIndex < exercise.loadControllersPerSet.length;
           setIndex++
         ) {
-          final text = exercise.loadControllersPerSet[setIndex].text
-              .trim()
-              .replaceAll(',', '.');
-          final value = text.isEmpty ? null : double.tryParse(text);
-          if (text.isNotEmpty &&
-              (value == null ||
-                  !value.isFinite ||
-                  value < 0 ||
-                  value > WorkoutLimits.maxLoadKg)) {
+          final text = exercise.loadControllersPerSet[setIndex].text;
+          if (!parseLoadKg(text).isValid) {
             _showValidationError(
               'Ćwiczenie ${index + 1}, seria ${setIndex + 1}: obciążenie musi mieścić się w zakresie 0–${WorkoutLimits.maxLoadKg} kg.',
             );
@@ -437,7 +418,7 @@ class _WorkoutEditorScreenState extends ConsumerState<WorkoutEditorScreen> {
       for (final holdId in selectedHoldIds) {
         final assignment =
             exercise.holdAssignments[holdId] ?? HoldAssignment.empty(holdId);
-        if (!assignment.leftHand.enabled && !assignment.rightHand.enabled) {
+        if (!assignment.usesAnyHand) {
           _showValidationError(
             'Ćwiczenie ${index + 1}: dla każdego chwytu włącz lewą lub prawą rękę.',
           );
@@ -445,10 +426,7 @@ class _WorkoutEditorScreenState extends ConsumerState<WorkoutEditorScreen> {
           setState(() {});
           return false;
         }
-        if ((assignment.leftHand.enabled &&
-                assignment.leftHand.fingers.isEmpty) ||
-            (assignment.rightHand.enabled &&
-                assignment.rightHand.fingers.isEmpty)) {
+        if (!assignment.isComplete) {
           _showValidationError(
             'Ćwiczenie ${index + 1}: wybierz palce dla każdej aktywnej ręki.',
           );
@@ -464,23 +442,17 @@ class _WorkoutEditorScreenState extends ConsumerState<WorkoutEditorScreen> {
         final holdsForSet = exercise.useDifferentHoldsPerSet
             ? exercise.holdsPerSet[setIndex]
             : exercise.selectedHoldIds;
-        for (final hand in const ['LEFT', 'RIGHT']) {
-          final activeCount = holdsForSet.where((holdId) {
-            final assignment = exercise.holdAssignments[holdId];
-            if (assignment == null) return false;
-            return hand == 'LEFT'
-                ? assignment.leftHand.enabled
-                : assignment.rightHand.enabled;
-          }).length;
-          if (activeCount > 1) {
-            _showValidationError(
-              'Ćwiczenie ${index + 1}, seria ${setIndex + 1}: wybierz najwyżej jeden chwyt na każdą rękę.',
-            );
-            exercise.forceExpand();
-            exercise.activeSetIndex = setIndex;
-            setState(() {});
-            return false;
-          }
+        final assignments = [
+          for (final holdId in holdsForSet) ?exercise.holdAssignments[holdId],
+        ];
+        if (handWithSeveralHolds(assignments) != null) {
+          _showValidationError(
+            'Ćwiczenie ${index + 1}, seria ${setIndex + 1}: wybierz najwyżej jeden chwyt na każdą rękę.',
+          );
+          exercise.forceExpand();
+          exercise.activeSetIndex = setIndex;
+          setState(() {});
+          return false;
         }
       }
     }
@@ -533,9 +505,24 @@ class _WorkoutEditorScreenState extends ConsumerState<WorkoutEditorScreen> {
       hangboardVersion: board.serverVersion,
       hasVideo: existing?.hasVideo ?? false,
     );
+    if (saved.plannedSetCount > WorkoutLimits.maxTotalSets) {
+      _showValidationError(
+        'Plan może mieć łącznie najwyżej ${WorkoutLimits.maxTotalSets} serii.',
+      );
+      return;
+    }
 
     setState(() => _saving = true);
-    await ref.read(appControllerProvider.notifier).saveWorkout(saved);
+    try {
+      await ref.read(appControllerProvider.notifier).saveWorkout(saved);
+    } catch (_) {
+      // The draft stays stored, so nothing typed so far is lost.
+      if (mounted) {
+        setState(() => _saving = false);
+        _showValidationError('Nie udało się zapisać planu. Spróbuj ponownie.');
+      }
+      return;
+    }
     _discardDraftOnDispose = true;
     _draftSaveTimer?.cancel();
     await ref.read(databaseProvider).deletePreference(_draftPreferenceKey);
@@ -1059,9 +1046,11 @@ class _WorkoutEditorScreenState extends ConsumerState<WorkoutEditorScreen> {
             TextFormField(
               controller: _nameController,
               decoration: const InputDecoration(labelText: 'Nazwa treningu'),
-              validator: (value) => value == null || value.trim().isEmpty
+              validator: (value) => isValidPlanName(value ?? '')
+                  ? null
+                  : (value ?? '').trim().isEmpty
                   ? 'Podaj nazwę treningu'
-                  : null,
+                  : 'Nazwa może mieć najwyżej ${WorkoutLimits.maxNameLength} znaków',
             ),
             const SizedBox(height: 10),
             TextFormField(
@@ -1168,7 +1157,6 @@ class _ExerciseDraft {
     List<String>? loadTextsPerSet,
     String? gripType,
     double? loadKg,
-    String? videoId,
     Map<String, HoldAssignment>? holdAssignments,
     bool? perSetMode,
     this.expanded = true,
@@ -1183,7 +1171,6 @@ class _ExerciseDraft {
        loadController = TextEditingController(
          text: loadKg == null ? '' : _formatLoad(loadKg),
        ),
-       videoIdController = TextEditingController(text: videoId ?? ''),
        selectedHoldIds = Set<String>.from(
          selectedHoldIdsOverride ?? defaultHoldIds,
        ),
@@ -1198,7 +1185,9 @@ class _ExerciseDraft {
                loadTextsPerSet != null),
        gripType = gripType,
        gripTypesPerSet =
-           gripTypeBySet?.toList() ?? List<String?>.filled(sets, gripType),
+           gripTypeBySet?.toList() ??
+           // Growable: changing the set count resizes this list in place.
+           List<String?>.filled(sets, gripType, growable: true),
        loadControllersPerSet =
            loadTextsPerSet
                ?.map((value) => TextEditingController(text: value))
@@ -1233,7 +1222,7 @@ class _ExerciseDraft {
     };
     if (preserveHolds) {
       for (final holdId in exercise.allHoldIds) {
-        assignments.putIfAbsent(holdId, () => HoldAssignment.legacy(holdId));
+        assignments.putIfAbsent(holdId, () => HoldAssignment.empty(holdId));
       }
     }
     return _ExerciseDraft(
@@ -1256,7 +1245,6 @@ class _ExerciseDraft {
       loadKgBySet: exercise.loadKgBySet,
       gripType: exercise.gripType,
       loadKg: exercise.loadKg,
-      videoId: exercise.videoId,
       holdAssignments: assignments,
       expanded: false,
     );
@@ -1297,8 +1285,8 @@ class _ExerciseDraft {
           ?.map((value) => value as String? ?? '')
           .toList(),
       gripType: json['gripType'] as String?,
-      loadKg: (json['loadKg'] as num?)?.toDouble(),
-      videoId: json['videoId'] as String?,
+      // The draft stores the field text, which may be empty.
+      loadKg: parseLoadKg(json['loadKg'] as String? ?? '').kg,
       holdAssignments: assignments,
       perSetMode:
           json['useDifferentHoldsPerSet'] as bool? ?? (rawHoldIdsBySet != null),
@@ -1315,7 +1303,6 @@ class _ExerciseDraft {
   final TextEditingController restController;
   final TextEditingController setRestController;
   final TextEditingController loadController;
-  final TextEditingController videoIdController;
   final Set<String> selectedHoldIds;
   List<Set<String>> holdsPerSet;
   List<String?> gripTypesPerSet;
@@ -1418,7 +1405,11 @@ class _ExerciseDraft {
         setCount,
         (_) => Set<String>.from(selectedHoldIds),
       );
-      gripTypesPerSet = List<String?>.filled(setCount, gripType);
+      gripTypesPerSet = List<String?>.filled(
+        setCount,
+        gripType,
+        growable: true,
+      );
       loadControllersPerSet = List.generate(
         setCount,
         (_) => TextEditingController(text: loadController.text),
@@ -1464,7 +1455,6 @@ class _ExerciseDraft {
     'loadTextsPerSet': useDifferentHoldsPerSet
         ? loadControllersPerSet.map((controller) => controller.text).toList()
         : null,
-    'videoId': videoIdController.text,
     'holdAssignments': holdAssignments.values
         .map((assignment) => assignment.toJson())
         .toList(),
@@ -1477,12 +1467,11 @@ class _ExerciseDraft {
     final defaultHolds = useDifferentHoldsPerSet
         ? List<String>.from(holdsPerSet.first)
         : selectedHoldIds.toList();
-    final loadText = loadController.text.trim().replaceAll(',', '.');
     final perSetLoads = useDifferentHoldsPerSet
-        ? loadControllersPerSet.map((controller) {
-            final text = controller.text.trim().replaceAll(',', '.');
-            return text.isEmpty ? null : double.tryParse(text);
-          }).toList()
+        ? [
+            for (final controller in loadControllersPerSet)
+              parseLoadKg(controller.text).kg,
+          ]
         : null;
     final selectedIds = allSelectedHoldIds;
     return WorkoutExercise(
@@ -1501,13 +1490,10 @@ class _ExerciseDraft {
       hangSeconds: hangSeconds,
       restSeconds: restSeconds,
       setRestSeconds: setRestSeconds,
-      videoId: videoIdController.text.trim().isEmpty
-          ? null
-          : videoIdController.text.trim(),
       gripType: useDifferentHoldsPerSet ? gripTypesPerSet.first : gripType,
       loadKg: useDifferentHoldsPerSet
           ? perSetLoads?.first
-          : (loadText.isEmpty ? null : double.tryParse(loadText)),
+          : parseLoadKg(loadController.text).kg,
       gripTypeBySet: useDifferentHoldsPerSet
           ? List<String?>.from(gripTypesPerSet)
           : null,
@@ -1524,7 +1510,6 @@ class _ExerciseDraft {
     restController.dispose();
     setRestController.dispose();
     loadController.dispose();
-    videoIdController.dispose();
     for (final controller in loadControllersPerSet) {
       controller.dispose();
     }

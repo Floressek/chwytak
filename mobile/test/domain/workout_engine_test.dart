@@ -1,5 +1,6 @@
-import 'package:chwytak/features/workouts/domain/models.dart';
+import 'package:chwytak/features/workouts/domain/workout.dart';
 import 'package:chwytak/features/workouts/domain/workout_engine.dart';
+import 'package:chwytak/features/workouts/domain/workout_session.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -175,7 +176,7 @@ void main() {
       now: start.add(const Duration(minutes: 2)),
     );
     expect(recovered.phase, WorkoutPhase.completed);
-    expect(recovered.status, 'completed');
+    expect(recovered.status, SessionStatus.completed);
     expect(recovered.phaseEndsAt, isNull);
     expect(recovered.completedAt, isNotNull);
   });
@@ -507,7 +508,7 @@ void main() {
       now: start.add(const Duration(seconds: 1)),
     );
     expect(completed.phase, WorkoutPhase.completed);
-    expect(completed.status, 'completed');
+    expect(completed.status, SessionStatus.completed);
   });
 
   test('completed session cannot be paused or resumed', () {

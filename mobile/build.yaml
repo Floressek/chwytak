@@ -1,0 +1,8 @@
+targets:
+  $default:
+    builders:
+      json_serializable:
+        options:
+          # Nested models serialize to plain maps, as the local cache and the
+          # sync queue expect when they encode or inspect JSON.
+          explicit_to_json: true

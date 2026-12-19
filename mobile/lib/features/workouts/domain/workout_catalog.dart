@@ -1,8 +1,6 @@
-import 'package:uuid/uuid.dart';
+import 'hold_assignment.dart';
+import 'workout.dart';
 
-import 'models.dart';
-
-const _uuid = Uuid();
 final DateTime _seedDate = DateTime.utc(2026, 11, 13);
 const _defaultHangboardFingers = [
   ClimbingFinger.indexFinger,
@@ -128,113 +126,25 @@ final List<WorkoutTemplate> initialWorkouts = [
   ),
 ];
 
-WorkoutTemplate createUserWorkout({
-  required String name,
-  required String description,
-  required WorkoutLevel level,
-  required String boardId,
-  required int sets,
-  required int reps,
-  required int hangSeconds,
-  required int restSeconds,
-  required int setRestSeconds,
-  required List<String> holdIds,
-  List<List<String>>? holdIdsBySet,
-  List<HoldAssignment>? holdAssignments,
-  String? gripType,
-  double? loadKg,
-  List<String?>? gripTypeBySet,
-  List<double?>? loadKgBySet,
-}) {
-  return WorkoutTemplate(
-    id: _uuid.v4(),
-    name: name,
-    subtitle: 'Własny plan treningowy',
-    description: description,
-    level: level,
-    goal: 'Własny cel treningowy',
-    boardId: boardId,
-    warmupSeconds: 300,
-    isSystem: false,
-    createdAt: DateTime.now(),
-    exercises: [
-      WorkoutExercise(
-        id: _uuid.v4(),
-        name: 'Ćwiczenie główne',
-        description: description,
-        holdIds: holdIds,
-        holdIdsBySet: holdIdsBySet
-            ?.map((setHolds) => List<String>.from(setHolds))
-            .toList(),
-        holdAssignments: holdAssignments ?? const [],
-        sets: sets,
-        reps: reps,
-        hangSeconds: hangSeconds,
-        restSeconds: restSeconds,
-        setRestSeconds: setRestSeconds,
-        gripType: gripType,
-        loadKg: loadKg,
-        gripTypeBySet: gripTypeBySet,
-        loadKgBySet: loadKgBySet,
-      ),
-    ],
-  );
-}
-
-WorkoutTemplate duplicateWorkout(WorkoutTemplate template) {
-  return WorkoutTemplate(
-    id: _uuid.v4(),
-    name: '${template.name} – kopia',
-    subtitle: 'Kopia własna',
-    description: template.description,
-    level: template.level,
-    goal: template.goal,
-    boardId: template.boardId,
-    exercises: template.exercises
-        .map(
-          (exercise) => WorkoutExercise(
-            id: _uuid.v4(),
-            name: exercise.name,
-            description: exercise.description,
-            holdIds: List<String>.from(exercise.holdIds),
-            holdIdsBySet: exercise.holdIdsBySet
-                ?.map((setHolds) => List<String>.from(setHolds))
-                .toList(),
-            holdAssignments: exercise.holdAssignments
-                .map(
-                  (assignment) => assignment.copyWith(
-                    leftHand: assignment.leftHand.copyWith(
-                      fingers: List<ClimbingFinger>.from(
-                        assignment.leftHand.fingers,
-                      ),
-                    ),
-                    rightHand: assignment.rightHand.copyWith(
-                      fingers: List<ClimbingFinger>.from(
-                        assignment.rightHand.fingers,
-                      ),
-                    ),
-                  ),
-                )
-                .toList(),
-            sets: exercise.sets,
-            reps: exercise.reps,
-            hangSeconds: exercise.hangSeconds,
-            restSeconds: exercise.restSeconds,
-            setRestSeconds: exercise.setRestSeconds,
-            videoId: exercise.videoId,
-            gripType: exercise.gripType,
-            loadKg: exercise.loadKg,
-            gripTypeBySet: exercise.gripTypeBySet == null
-                ? null
-                : List<String?>.from(exercise.gripTypeBySet!),
-            loadKgBySet: exercise.loadKgBySet == null
-                ? null
-                : List<double?>.from(exercise.loadKgBySet!),
-          ),
-        )
-        .toList(),
-    warmupSeconds: template.warmupSeconds,
-    isSystem: false,
-    createdAt: DateTime.now(),
-  );
-}
+/// A private copy of [template] with fresh IDs and no server identity.
+WorkoutTemplate duplicateWorkout(
+  WorkoutTemplate template, {
+  required String Function() newId,
+  required DateTime now,
+}) => WorkoutTemplate(
+  id: newId(),
+  name: '${template.name} – kopia',
+  subtitle: 'Kopia własna',
+  description: template.description,
+  level: template.level,
+  goal: template.goal,
+  boardId: template.boardId,
+  exercises: [
+    for (final exercise in template.exercises) exercise.copyWith(id: newId()),
+  ],
+  warmupSeconds: template.warmupSeconds,
+  isSystem: false,
+  createdAt: now,
+  // The copy still targets the board version its holds were chosen on.
+  hangboardVersion: template.hangboardVersion,
+);

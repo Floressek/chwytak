@@ -195,8 +195,10 @@ serializację JSON generują `freezed` i `json_serializable`.
 Lokalna baza Drift jest pamięcią podręczną i kolejką zmian offline. Do pierwszego publicznego
 wydania aplikacji zmiana schematu może odtworzyć bazę od zera zamiast migrować dane. Kolejka
 synchronizacji przechowuje typ encji, jej identyfikator, operację i status w osobnych,
-indeksowanych kolumnach; JSON w `payload` zawiera tylko dane wysyłane do API. Wydzielenie kolumn
-filtrujących w pozostałych tabelach (plany, historia, sesje) jest do potwierdzenia.
+indeksowanych kolumnach; JSON w `payload` zawiera tylko dane wysyłane do API. Plany, historia
+i sesje mają osobne kolumny dla pól, po których aplikacja filtruje, sortuje lub łączy wiersze;
+treść planu i geometria tablicy pozostają dokumentem JSON. Lokalny schemat nie wpływa na bazę
+backendu, a kontraktem między nimi jest wyłącznie REST API.
 
 Wylogowanie unieważnia refresh token na backendzie, usuwa go z bezpiecznego magazynu i w jednej
 transakcji czyści dane użytkownika: prywatne plany, historię, sesje, szkice, kolejkę, ulubione

@@ -2,7 +2,7 @@ import 'package:flutter/foundation.dart' show setEquals;
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/theme/app_colors.dart';
-import '../../workouts/domain/models.dart';
+import '../domain/board.dart';
 
 /// Renders the latest published backend photo (when online) or the bundled
 /// offline photo, with a transparent hit-target layer on top.

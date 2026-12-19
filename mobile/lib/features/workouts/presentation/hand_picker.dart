@@ -1,6 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
-import '../domain/models.dart';
+import '../domain/hold_assignment.dart';
 
 /// Fingers seen from the climber's perspective, with thumbs facing inward.
 class HandPicker extends StatelessWidget {

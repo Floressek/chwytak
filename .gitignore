@@ -42,7 +42,8 @@ mobile/.dart_tool/
 mobile/devtools_options.yaml
 mobile/.flutter-plugins-dependencies
 mobile/**/*.iml
-mobile/lib/core/database/app_database.g.dart
+mobile/lib/**/*.g.dart
+mobile/lib/**/*.freezed.dart
 mobile/coverage/
 
 # Streamlit secrets are generated outside the repository by the panel launcher.

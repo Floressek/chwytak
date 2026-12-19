@@ -10,10 +10,12 @@ import '../../../core/theme/app_colors.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../core/widgets/section_header.dart';
 import '../../../core/widgets/training_ui.dart';
+import '../../boards/domain/board.dart';
 import '../../boards/widgets/board_map.dart';
 import '../../history/presentation/training_week.dart';
-import '../../workouts/domain/models.dart';
-import '../../workouts/domain/workout_engine.dart';
+import '../../workouts/domain/workout.dart';
+import '../../workouts/domain/workout_rules.dart';
+import '../../workouts/domain/workout_session.dart';
 import '../../workouts/presentation/workout_labels.dart';
 
 class HomeScreen extends ConsumerWidget {
@@ -26,13 +28,11 @@ class HomeScreen extends ConsumerWidget {
     final selected = state.boardById(state.selectedBoardId);
     final last = state.lastWorkout;
     final session = ref.watch(lastSessionProvider).asData?.value;
-    final interrupted = session != null && session.status == 'active'
-        ? state.workoutById(session.templateId)
-        : null;
+    final interrupted = session == null
+        ? null
+        : state.workoutById(session.templateId);
     final canResume =
-        interrupted != null &&
-        session!.exerciseIndex >= 0 &&
-        session.exerciseIndex < interrupted.exercises.length;
+        interrupted != null && canResumeSession(session!, interrupted);
     final plan = canResume
         ? interrupted
         : last ??

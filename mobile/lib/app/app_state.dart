@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 
-import '../features/workouts/domain/models.dart';
+import '../features/boards/domain/board.dart';
+import '../features/history/domain/workout_execution.dart';
+import '../features/workouts/domain/workout.dart';
 
 class AppState {
   const AppState({

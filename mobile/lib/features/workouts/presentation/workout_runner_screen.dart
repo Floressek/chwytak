@@ -16,8 +16,9 @@ import '../../../core/utils/formatters.dart';
 import '../../../core/widgets/training_ui.dart';
 import '../../boards/widgets/board_map.dart';
 import '../../media/workout_video_player.dart';
-import '../domain/models.dart';
 import '../domain/workout_engine.dart';
+import '../domain/workout_rules.dart';
+import '../domain/workout_session.dart';
 import 'training_signals.dart';
 import 'workout_labels.dart';
 
@@ -89,10 +90,8 @@ class _WorkoutRunnerScreenState extends ConsumerState<WorkoutRunnerScreen>
     final last = await _database.getLastSession();
     if (!mounted) return;
     if (last == null ||
-        last.templateId != workout.id ||
-        (last.status != 'active' && last.status != 'completed') ||
-        last.exerciseIndex < 0 ||
-        last.exerciseIndex >= workout.exercises.length) {
+        last.status == SessionStatus.recorded ||
+        !sessionFitsPlan(last, workout)) {
       setState(() => _loading = false);
       return;
     }
@@ -354,7 +353,7 @@ class _WorkoutRunnerScreenState extends ConsumerState<WorkoutRunnerScreen>
           .completeWorkout(widget.workoutId, executionId: current.id);
       final recorded = current.copyWith(
         updatedAt: DateTime.now().toUtc(),
-        status: 'recorded',
+        status: SessionStatus.recorded,
       );
       await _database.saveSession(recorded);
       if (mounted) ref.invalidate(lastSessionProvider);
@@ -727,7 +726,7 @@ class _WorkoutRunnerScreenState extends ConsumerState<WorkoutRunnerScreen>
                       spacing: 24,
                       runSpacing: 10,
                       children: [
-                        Metric('${workout.exerciseCount}', 'Ćwiczenia'),
+                        Metric('${workout.exercises.length}', 'Ćwiczenia'),
                         Metric(
                           '${workout.exercises.fold(0, (n, e) => n + e.sets)}',
                           'Serie',

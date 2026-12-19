@@ -1,5 +1,6 @@
+import 'package:chwytak/features/boards/domain/board.dart';
 import 'package:chwytak/features/boards/domain/board_catalog.dart';
-import 'package:chwytak/features/workouts/domain/models.dart';
+import 'package:chwytak/features/workouts/domain/workout.dart';
 import 'package:chwytak/features/workouts/domain/workout_catalog.dart';
 import 'package:flutter_test/flutter_test.dart';
 

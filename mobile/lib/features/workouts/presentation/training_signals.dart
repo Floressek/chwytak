@@ -5,8 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
-import '../domain/models.dart';
-import '../domain/workout_engine.dart';
+import '../domain/workout_session.dart';
 
 enum TrainingCue { tick, hang, release }
 

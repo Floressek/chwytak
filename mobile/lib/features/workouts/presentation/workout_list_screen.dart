@@ -6,7 +6,8 @@ import '../../../app/providers.dart';
 import '../../../core/routing/app_routes.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../core/widgets/training_ui.dart';
-import '../domain/models.dart';
+import '../../boards/domain/board.dart';
+import '../domain/workout.dart';
 import 'favorite_button.dart';
 import 'workout_labels.dart';
 

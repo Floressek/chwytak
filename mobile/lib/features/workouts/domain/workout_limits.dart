@@ -22,4 +22,8 @@ class WorkoutLimits {
 
   /// Optional added load in kilograms; an empty field means no extra weight.
   static const maxLoadKg = 300;
+
+  /// Backend limits for a whole plan definition.
+  static const maxTotalSets = 100;
+  static const maxNameLength = 160;
 }

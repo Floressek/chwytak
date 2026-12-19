@@ -2,14 +2,18 @@ import 'package:chwytak/app/app_router.dart';
 import 'package:chwytak/app/app_state.dart';
 import 'package:chwytak/app/providers.dart';
 import 'package:chwytak/core/database/app_database.dart';
+import 'package:chwytak/core/storage/preference_keys.dart';
 import 'package:chwytak/core/theme/app_colors.dart';
 import 'package:chwytak/core/theme/app_theme.dart';
 import 'package:chwytak/core/utils/formatters.dart';
 import 'package:chwytak/features/boards/domain/board_catalog.dart';
 import 'package:chwytak/features/boards/widgets/board_map.dart';
+import 'package:chwytak/features/history/domain/workout_execution.dart';
 import 'package:chwytak/features/history/presentation/training_week.dart';
-import 'package:chwytak/features/workouts/domain/models.dart';
+import 'package:chwytak/features/workouts/domain/hold_assignment.dart';
+import 'package:chwytak/features/workouts/domain/workout.dart';
 import 'package:chwytak/features/workouts/domain/workout_catalog.dart';
+import 'package:chwytak/features/workouts/domain/workout_session.dart';
 import 'package:chwytak/features/workouts/presentation/hand_picker.dart';
 import 'package:chwytak/features/workouts/presentation/training_signals.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -30,6 +34,7 @@ class _Signals extends Fake implements TrainingSignals {
 
 class _Controller extends AppController {
   String? deleted;
+  Object? saveError;
   @override
   AppState build() => AppState(
     boards: initialBoards,
@@ -58,6 +63,12 @@ class _Controller extends AppController {
   @override
   Future<void> deleteWorkout(String workoutId) async {
     deleted = workoutId;
+  }
+
+  @override
+  Future<void> saveWorkout(WorkoutTemplate workout) async {
+    if (saveError case final error?) throw error;
+    state = state.copyWith(workouts: [...state.workouts, workout]);
   }
 }
 
@@ -341,6 +352,71 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  testWidgets('an unsaved plan draft comes back when the editor reopens', (
+    tester,
+  ) async {
+    final database = _Database();
+    await _open(tester, database: database);
+    await _tap(tester, 'Nowy plan');
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'Nazwa treningu'),
+      'Szkic siłowy',
+    );
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(
+      database.preferences[PreferenceKeys.workoutEditorDraft(null)],
+      contains('Szkic siłowy'),
+    );
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await _tap(tester, 'Nowy plan');
+    expect(find.text('Szkic siłowy'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('changing the number of sets resizes per-set settings', (
+    tester,
+  ) async {
+    await _open(tester);
+    await _tap(tester, 'Nowy plan');
+    final sets = find.widgetWithText(TextFormField, 'Serie');
+    await tester.ensureVisible(sets);
+    await tester.pumpAndSettle();
+    await tester.enterText(sets, '4');
+    await tester.pump();
+    await tester.enterText(sets, '2');
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+    expect(find.text('2 serie · 5 powt. · 7 s zwisu'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('a failed save keeps the editor usable and says so', (
+    tester,
+  ) async {
+    final controller = await _open(tester);
+    controller.saveError = StateError('disk full');
+    await _tap(tester, 'Treningi');
+    await _tap(tester, 'Moje');
+    await _tap(tester, 'Testowy plan');
+    await tester.tap(find.byTooltip('Edytuj'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Zapisz plan'));
+    await tester.pumpAndSettle();
+    expect(
+      find.text('Nie udało się zapisać planu. Spróbuj ponownie.'),
+      findsOneWidget,
+    );
+    final button = tester.widget<FilledButton>(
+      find.ancestor(
+        of: find.text('Zapisz plan'),
+        matching: find.byWidgetPredicate((widget) => widget is FilledButton),
+      ),
+    );
+    expect(button.onPressed, isNotNull);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   test('saving two favorites together keeps both IDs', () async {
     final database = _Database();
     final container = ProviderContainer(
@@ -415,7 +491,7 @@ void main() {
         setNumber: 5,
         repNumber: 1,
         phase: WorkoutPhase.completed,
-        status: 'completed',
+        status: SessionStatus.completed,
         isPaused: false,
       );
       await _open(tester, database: database, reduceMotion: true);
@@ -426,7 +502,7 @@ void main() {
       expect(find.text('5'), findsNWidgets(2));
       await _tap(tester, 'Zapisz w historii');
       await _tap(tester, 'Jeszcze nie');
-      expect(database.saved?.status, 'completed');
+      expect(database.saved?.status, SessionStatus.completed);
       await tester.pumpWidget(const SizedBox());
     },
   );
@@ -502,7 +578,7 @@ void main() {
     await _tap(tester, 'Pomiń etap');
     expect(signals.cues, [TrainingCue.release]);
     expect(signals.awake, isFalse);
-    expect(db.saved!.status, 'completed');
+    expect(db.saved!.status, SessionStatus.completed);
     await tester.pageBack();
     await tester.pumpAndSettle();
     expect(find.text('Wznów trening'), findsNothing);

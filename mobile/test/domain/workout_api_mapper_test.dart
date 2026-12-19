@@ -1,5 +1,5 @@
 import 'package:chwytak/features/workouts/data/workout_api_mapper.dart';
-import 'package:chwytak/features/workouts/domain/models.dart';
+import 'package:chwytak/features/workouts/domain/hold_assignment.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 Map<String, dynamic> _set({

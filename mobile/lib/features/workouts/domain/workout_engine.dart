@@ -1,4 +1,5 @@
-import 'models.dart';
+import 'workout.dart';
+import 'workout_session.dart';
 
 /// Pure timer/state-transition logic. No Flutter, database or network dependencies.
 class WorkoutEngine {
@@ -130,7 +131,7 @@ class WorkoutEngine {
       phaseEndsAt: null,
       pausedRemainingSeconds: null,
       completedAt: now,
-      status: 'completed',
+      status: SessionStatus.completed,
     );
   }
 
@@ -263,29 +264,13 @@ class WorkoutEngine {
       updatedAt: startAt,
       phase: phase,
       isPaused: false,
-      exerciseIndex: exerciseIndex,
-      setNumber: setNumber,
-      repNumber: repNumber,
+      exerciseIndex: exerciseIndex ?? session.exerciseIndex,
+      setNumber: setNumber ?? session.setNumber,
+      repNumber: repNumber ?? session.repNumber,
       phaseEndsAt: startAt.add(Duration(seconds: seconds)),
       pausedRemainingSeconds: null,
       completedAt: null,
-      status: 'active',
+      status: SessionStatus.active,
     );
   }
-}
-
-extension RestPhase on WorkoutPhase {
-  bool get isRest =>
-      this == WorkoutPhase.repRest ||
-      this == WorkoutPhase.setRest ||
-      this == WorkoutPhase.exerciseRest;
-}
-
-extension SessionDisplay on WorkoutSession {
-  /// During rest both the clock and the home card point to the upcoming set.
-  int get displaySetNumber => switch (phase) {
-    WorkoutPhase.exerciseRest => 1,
-    WorkoutPhase.setRest => setNumber + 1,
-    _ => setNumber,
-  };
 }

@@ -1,4 +1,5 @@
-import 'package:chwytak/features/workouts/domain/models.dart';
+import 'package:chwytak/features/workouts/domain/hold_assignment.dart';
+import 'package:chwytak/features/workouts/domain/workout.dart';
 import 'package:chwytak/features/workouts/domain/workout_catalog.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -32,61 +33,61 @@ void main() {
     expect(exercise.holdsForSet(3), ['jug-left', 'jug-right']);
   });
 
-  test('falls back to legacy holdIds when set-specific data is absent', () {
+  test('falls back to shared holdIds when set-specific data is absent', () {
     final exercise = buildExercise();
 
     expect(exercise.holdsForSet(1), ['edge-left', 'edge-right']);
     expect(exercise.holdsForSet(3), ['edge-left', 'edge-right']);
   });
 
-  test('user workout creation preserves series-specific grips', () {
-    final workout = createUserWorkout(
-      name: 'Plan z różnymi chwytami',
-      description: 'Test',
-      level: WorkoutLevel.intermediate,
-      boardId: 'beastmaker-1000',
-      sets: 2,
-      reps: 4,
-      hangSeconds: 7,
-      restSeconds: 3,
-      setRestSeconds: 120,
-      holdIds: ['edge-left'],
-      holdIdsBySet: [
-        ['edge-left'],
-        ['pocket-right'],
-      ],
-    );
-
-    expect(workout.exercises.single.holdsForSet(1), ['edge-left']);
-    expect(workout.exercises.single.holdsForSet(2), ['pocket-right']);
-  });
-
-  test('duplicating a workout keeps per-set grip selections', () {
-    final source = createUserWorkout(
+  test('duplicating a workout keeps per-set grips with fresh identity', () {
+    final source = WorkoutTemplate(
+      id: 'source',
       name: 'Plan źródłowy',
+      subtitle: 'Test',
       description: 'Test',
       level: WorkoutLevel.intermediate,
+      goal: 'Test',
       boardId: 'beastmaker-1000',
-      sets: 2,
-      reps: 4,
-      hangSeconds: 7,
-      restSeconds: 3,
-      setRestSeconds: 120,
-      holdIds: ['edge-left'],
-      holdIdsBySet: [
-        ['edge-left'],
-        ['pocket-right'],
+      warmupSeconds: 120,
+      isSystem: true,
+      createdAt: DateTime.utc(2026, 11, 13),
+      serverId: 'server-plan',
+      serverVersion: 4,
+      hangboardVersion: 3,
+      exercises: [
+        buildExercise(
+          holdIdsBySet: const [
+            ['edge-left'],
+            ['pocket-right'],
+            ['jug-left'],
+          ],
+        ).copyWith(
+          gripTypeBySet: const ['open_hand', 'half_crimp', 'open_hand'],
+          loadKgBySet: const [0, 3.5, 0],
+        ),
       ],
-      gripTypeBySet: const ['open_hand', 'half_crimp'],
-      loadKgBySet: const [0, 3.5],
+    );
+    var counter = 0;
+    final now = DateTime.utc(2026, 12, 19);
+
+    final copy = duplicateWorkout(
+      source,
+      newId: () => 'id-${counter++}',
+      now: now,
     );
 
-    final copy = duplicateWorkout(source);
-    expect(copy.exercises.single.holdsForSet(1), ['edge-left']);
+    expect(copy.id, 'id-0');
+    expect(copy.exercises.single.id, 'id-1');
+    expect(copy.name, 'Plan źródłowy – kopia');
+    expect(copy.createdAt, now);
+    expect(copy.isSystem, isFalse);
+    expect(copy.serverId, isNull);
+    expect(copy.serverVersion, isNull);
+    expect(copy.hangboardVersion, 3);
     expect(copy.exercises.single.holdsForSet(2), ['pocket-right']);
     expect(copy.exercises.single.gripTypeForSet(2), 'half_crimp');
     expect(copy.exercises.single.loadForSet(2), 3.5);
-    expect(copy.exercises.single.id, isNot(source.exercises.single.id));
   });
 
   test('round-trips per-set hold selections through JSON', () {
@@ -235,18 +236,9 @@ void main() {
     },
   );
 
-  test('legacy JSON finger name index is preserved while using the renamed enum member', () {
-    final restored = HandGripConfiguration.fromJson({
-      'enabled': true,
-      'fingers': ['index'],
-    });
-    expect(restored.fingers, [ClimbingFinger.indexFinger]);
-    expect(restored.toJson()['fingers'], ['index']);
-  });
-
-  test('legacy workout JSON without finger assignments remains readable', () {
-    final legacyJson = buildExercise().toJson()..remove('holdAssignments');
-    final restored = WorkoutExercise.fromJson(legacyJson);
+  test('exercise JSON without finger assignments decodes to none', () {
+    final json = buildExercise().toJson()..remove('holdAssignments');
+    final restored = WorkoutExercise.fromJson(json);
 
     expect(restored.holdAssignments, isEmpty);
     expect(restored.holdIds, ['edge-left', 'edge-right']);

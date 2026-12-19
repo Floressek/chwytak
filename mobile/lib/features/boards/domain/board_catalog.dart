@@ -1,4 +1,4 @@
-import '../../workouts/domain/models.dart';
+import 'board.dart';
 
 /// Lokalny katalog podglądowy zgodny z identyfikatorami szkicu backendu.
 /// Typ `unknown` oznacza, że administrator nie zatwierdził jeszcze klasyfikacji.

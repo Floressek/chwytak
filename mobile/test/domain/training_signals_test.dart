@@ -1,5 +1,5 @@
-import 'package:chwytak/features/workouts/domain/models.dart';
 import 'package:chwytak/features/workouts/domain/workout_engine.dart';
+import 'package:chwytak/features/workouts/domain/workout_session.dart';
 import 'package:chwytak/features/workouts/presentation/training_signals.dart';
 import 'package:flutter_test/flutter_test.dart';
 

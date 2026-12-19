@@ -23,7 +23,7 @@ flutter test --coverage
 
 Repozytorium zawiera projekty `android/` i `ios/` oraz `pubspec.lock`. Po sklonowaniu pomiń skrypt `bootstrap_native.ps1`, który służy do tworzenia obu projektów od zera.
 
-`build_runner` generuje lokalnie `lib/core/database/app_database.g.dart`. Git ignoruje ten plik. Po zmianie definicji tabel ponownie uruchom `dart run build_runner build`.
+`build_runner` generuje lokalnie kod Drift oraz modele `freezed` z serializacją JSON (`*.g.dart`, `*.freezed.dart`). Git ignoruje te pliki. Po zmianie tabel lub modeli ponownie uruchom `dart run build_runner build --delete-conflicting-outputs`.
 
 ## Konfiguracja i uruchomienie
 
@@ -80,6 +80,7 @@ Typowe źródła błędu `Google Sign-In`: Web Client ID nie ustawiony albo inny
 
 - Plany, katalog tablic, zdjęcia oraz historia wykonań są dostępne lokalnie przez SQLite/Drift. W trakcie treningu lokalnie zapisywany jest też stan sesji (etap, seria, powtórzenie i deadline timera), aby dało się wznowić trening po przerwaniu aplikacji.
 - Ostatnio wybrany plan jest pamiętany lokalnie.
+- Do pierwszego wydania zmiana wersji schematu lokalnej bazy usuwa jej zawartość i tworzy tabele od nowa. Tablice i plany wbudowane wracają z katalogu aplikacji, a dane z serwera po zalogowaniu i synchronizacji.
 - Nowe/zmienione plany trafiają do tabeli `sync_operation_rows` jako operacje `UPSERT`; usunięcia są reprezentowane przez `DELETE`.
 - Ręcznie potwierdzone wykonanie trafia do lokalnej historii i kolejki `workout_execution`.
 - Zapis danych lokalnych i odpowiadającego wpisu kolejki Outbox jest atomowy w jednej transakcji SQLite.
@@ -117,4 +118,4 @@ flutter analyze
 flutter test --coverage
 ```
 
-Przed pierwszym testem wygeneruj kod Drift poleceniem `dart run build_runner build`.
+Przed pierwszym testem wygeneruj kod (Drift, `freezed`, `json_serializable`) poleceniem `dart run build_runner build`.

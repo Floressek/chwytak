@@ -5,7 +5,7 @@ import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:dio/dio.dart';
 
 import '../../features/workouts/data/workout_api_mapper.dart';
-import '../../features/workouts/domain/models.dart';
+import '../../features/workouts/domain/workout.dart';
 import '../database/app_database.dart';
 import '../network/mobile_api_client.dart';
 
@@ -156,8 +156,7 @@ class ApiSyncTransport implements SyncTransport {
       '/executions',
       data: {
         'workout_id': workout.serverId,
-        'workout_version':
-            workout.activeServerVersion ?? workout.serverVersion ?? 1,
+        'workout_version': workout.executionVersion,
         'performed_at': data['performed_at'],
       },
       headers: {'Idempotency-Key': operation.id},
@@ -166,7 +165,7 @@ class ApiSyncTransport implements SyncTransport {
     await database.markExecutionSynced(
       data['execution_local_id'] as String,
       serverExecutionId: execution['id'] as String,
-      workoutVersion: workout.activeServerVersion ?? workout.serverVersion ?? 1,
+      workoutVersion: workout.executionVersion,
     );
   }
 }
