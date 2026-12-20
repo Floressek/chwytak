@@ -12,7 +12,8 @@ ENV UV_COMPILE_BYTECODE=1 \
     UV_LINK_MODE=copy \
     UV_PYTHON_DOWNLOADS=never
 WORKDIR /app
-RUN --mount=type=cache,target=/root/.cache/uv \
+# Railway requires cache mount ids as s/<service id>-<target>; env vars are not allowed in ids.
+RUN --mount=type=cache,id=s/c7f73820-8378-4178-9145-2305dc15b6d1-/root/.cache/uv,target=/root/.cache/uv \
     --mount=type=bind,source=uv.lock,target=uv.lock \
     --mount=type=bind,source=pyproject.toml,target=pyproject.toml \
     --mount=type=bind,source=.python-version,target=.python-version \
