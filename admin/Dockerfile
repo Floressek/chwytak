@@ -6,7 +6,9 @@ COPY --from=uv /uv /bin/uv
 ENV UV_LINK_MODE=copy UV_PYTHON_DOWNLOADS=never
 WORKDIR /app
 COPY admin/pyproject.toml admin/uv.lock admin/.python-version ./
-RUN --mount=type=cache,target=/root/.cache/uv uv sync --locked --no-dev --no-install-project
+# Railway requires cache mount ids as s/<service id>-<target>; env vars are not allowed in ids.
+RUN --mount=type=cache,id=s/b5e1765f-da15-47cb-8206-62ddc7f2ba60-/root/.cache/uv,target=/root/.cache/uv \
+    uv sync --locked --no-dev --no-install-project
 
 FROM python:3.14.9-slim-trixie AS runtime
 RUN groupadd --system --gid 10001 app \
