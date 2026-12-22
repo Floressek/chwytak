@@ -152,7 +152,10 @@ say so.
 
 - No secrets in code, tests, fixtures, logs or commits. Use `.env` locally (git-ignored) and
   Railway/GitHub secrets in deployed environments.
-- Never log tokens, passwords or connection strings. Log error types and IDs instead.
+- Never log tokens, passwords or connection strings. Log error types and IDs instead. Logs leave
+  Railway for Grafana Cloud.
+- Write log messages as a fixed phrase followed by `key=value` pairs. The Grafana dashboard in
+  `docs/observability/` counts some of these phrases, so change both together.
 - Validate all external input at the edge with pydantic models.
 - Follow the auth, WebSocket and webhook rules in the architecture document. For example, the
   WebSocket token goes in the first message, not the query string, and webhook signatures are

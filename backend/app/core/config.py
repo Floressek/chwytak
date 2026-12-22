@@ -28,6 +28,7 @@ class Settings(BaseSettings):
 
     environment: Literal["local", "test", "development"] = "local"
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "INFO"
+    log_format: Literal["text", "json"] = "text"
 
     database_url: str
 

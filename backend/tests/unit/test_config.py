@@ -23,6 +23,7 @@ def test_settings_are_read_from_environment(monkeypatch: pytest.MonkeyPatch) -> 
     monkeypatch.setenv("DATABASE_URL", "postgresql://u:p@h/db")
     monkeypatch.setenv("JWT_SECRET", "not-a-real-secret")
     monkeypatch.setenv("LOG_LEVEL", "DEBUG")
+    monkeypatch.setenv("LOG_FORMAT", "json")
     monkeypatch.setenv("ENVIRONMENT", "development")
 
     settings = Settings(_env_file=None)
@@ -32,6 +33,7 @@ def test_settings_are_read_from_environment(monkeypatch: pytest.MonkeyPatch) -> 
     assert settings.jwt_secret.get_secret_value() == "not-a-real-secret"
     assert "not-a-real-secret" not in repr(settings)
     assert settings.log_level == "DEBUG"
+    assert settings.log_format == "json"
     assert settings.environment == "development"
 
 

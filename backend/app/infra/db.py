@@ -27,7 +27,8 @@ class Base(DeclarativeBase):
 
 def create_engine(database_url: str) -> AsyncEngine:
     """Lazy engine; pre-ping replaces connections dropped by the DB or network."""
-    return create_async_engine(database_url, pool_pre_ping=True)
+    # Logged database errors must not list bound parameters such as token digests.
+    return create_async_engine(database_url, pool_pre_ping=True, hide_parameters=True)
 
 
 def create_sessionmaker(engine: AsyncEngine) -> async_sessionmaker[AsyncSession]:
