@@ -17,7 +17,7 @@ from app.infra.http.google_oidc import GoogleOIDCVerifier
 def create_app(settings: Settings | None = None) -> FastAPI:
     """Build the app; ``settings`` is injectable for tests."""
     settings = settings or get_settings()
-    configure_logging(settings.log_level)
+    configure_logging(settings.log_level, settings.log_format)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:

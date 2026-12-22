@@ -301,6 +301,28 @@ dostaje i nadal zna konto tylko po `sub`. Przywrócona sesja nie pyta Google pon
 nazwy lub zdjęcia pojawia się po kolejnym logowaniu, a sesja sprzed zapisywania profilu pokazuje
 „Konto Google”. Zdjęcie pobiera się z adresu Google; bez sieci widać pierwszą literę nazwy.
 
+### Logi i obserwowalność
+
+API loguje wyłącznie na stdout. Lokalnie jest to tekst, a na Railway (`LOG_FORMAT=json`) jeden obiekt JSON
+na linię z polami `timestamp`, `level`, `logger` i `message`. Traceback jest częścią `message`, więc wyjątek
+to jeden wpis. Logi uvicorna przechodzą przez ten sam handler: domyślnie część z nich trafia na
+stderr, a Railway oznacza stderr jako błąd. Format zapewnia biblioteka standardowa, bez nowej zależności.
+
+Logi z Railway wysyła do Grafana Cloud (plan Free) osobna usługa Locomotive w przypiętej wersji. Aplikacja nie
+zna Grafany i nie wysyła do niej niczego sama.
+
+Do potwierdzenia przed uruchomieniem drenu:
+
+- Grafana Cloud zamiast własnych usług Loki i Grafana na Railway. Nie wymaga utrzymania ani wolumenu,
+  ale logi, w tym adresy IP, trafiają do zewnętrznego dostawcy.
+- Token Railway z dostępem szerszym niż jeden projekt w usłudze Locomotive, czyli w kodzie innej firmy.
+- Wysyłanie logów HTTP z brzegu Railway: dają czasy odpowiedzi, ale zawierają adres IP i `User-Agent`.
+- Zakres: na początek tylko usługa `api`, bez panelu i PostgreSQL.
+
+Komunikaty mają stałą frazę i pary `klucz=wartość`, które Loki rozbija przy zapytaniu. Dashboard zawiera
+tylko agregaty, bez treści logów. Błędy bazy nie zawierają wartości parametrów zapytań. Konfiguracja
+i zapytania są w `docs/observability/logging.md`.
+
 ### Uruchamianie lokalne i Railway
 
 Dla POC używamy przepływu `feature -> PR do main`, bez osobnej gałęzi `dev`. CI uruchamia się

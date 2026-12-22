@@ -203,7 +203,8 @@ from `main`. Add these secrets to that environment:
 | `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | S3 credentials scoped to the private bucket. |
 | `R2_URL_TTL_SECONDS` | Signed read URL lifetime; default 300, range 1–3600 seconds. |
 | `IMAGE_UPLOAD_MAX_BYTES`, `RECORDING_UPLOAD_MAX_BYTES` | Defaults: 10485760 and 104857600 bytes; the MP4 limit covers execution recordings and instructional videos. |
-| `LOG_LEVEL` | Optional, defaults to `INFO` |
+| `LOG_LEVEL` | Optional, defaults to `INFO`. Keep `DEBUG` off Railway: the S3 SDK then logs URL signatures. |
+| `LOG_FORMAT` | `json`, so Railway and Grafana read levels and keep a traceback in one entry. Defaults to `text` for local work. |
 
 Keep the R2 bucket private, with public access disabled. The adapter uses the account endpoint
 `https://<ACCOUNT_ID>.r2.cloudflarestorage.com`, region `auto`, and S3 Signature V4.
@@ -222,6 +223,13 @@ before traffic switches to the new app version.
 Railway deprecated `railway.json` / `railway.toml` for new services; this project uses the dashboard
 settings described above. See [Railway's config documentation](https://docs.railway.com/config-as-code)
 and [Dockerfile deployment guide](https://docs.railway.com/builds/dockerfiles).
+
+## Logs and Grafana
+
+With `LOG_FORMAT=json` the API writes one JSON object per line to stdout. A Locomotive service on
+Railway forwards these logs, and Railway's HTTP logs, to Grafana Cloud (free tier). Setup, queries and
+privacy notes are in [docs/observability/logging.md](docs/observability/logging.md) (Polish); import
+[the dashboard](docs/observability/grafana-dashboard.json) into Grafana.
 
 ## Diagrams
 

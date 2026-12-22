@@ -2,6 +2,7 @@ from uuid import uuid4
 
 import pytest
 from sqlalchemy import select
+from sqlalchemy.exc import DBAPIError
 
 from app.infra.repositories.auth import UserRow
 from app.infra.repositories.media import SqlMediaRepository
@@ -23,3 +24,12 @@ async def test_commit_reports_database_rejections_without_a_manual_flush(session
             )
             is None
         )
+
+
+async def test_database_errors_hide_bound_parameters(sessions):
+    async with sessions() as session:
+        session.add(UserRow(google_subject="private-subject", role="other"))
+        with pytest.raises(DBAPIError) as raised:
+            await session.flush()
+        assert "INSERT INTO users" in str(raised.value)
+        assert "private-subject" not in str(raised.value)
